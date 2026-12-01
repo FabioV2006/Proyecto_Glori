@@ -44,6 +44,12 @@ test('el simulador recalcula plazo, gracia y mora y bloquea entradas inválidas'
   await expect(page.getByRole('alert')).toContainText('tope de la tienda de S/ 2000.00')
   await price.fill('2000.00')
   await expect(details).toContainText('S/ 2000.00')
+  const term = page.getByLabel('Plazo en meses')
+  await expect(term).toHaveAttribute('max', '3')
+  await term.fill('4')
+  await expect(page.getByRole('alert')).toContainText('1 a 3 meses')
+  await term.fill('3')
+  await expect(rows).toHaveCount(6)
 })
 
 test('el acceso y el menú del comercio funcionan a 360 px con movimiento reducido', async ({ page }) => {
@@ -147,7 +153,7 @@ async function commerceFixture(page: Page) {
   const rate = { kind: 'effective', value: '0.24', period_days: 360 }
   const client = await page.request.post('/api/clients', { data: {
     name: 'Cliente ' + suffix, username: 'cliente.' + suffix, password: 'Glori-e2e-2026',
-    currency: 'PEN', credit_limit: '500.00', max_months: 6, cutoff_day: 20,
+    currency: 'PEN', credit_limit: '500.00', max_months: 3, cutoff_day: 20,
     cutoff_time: '18:00', payment_day: 26, compensatory: rate,
     moratory: { ...rate, value: '0.30' },
   } })

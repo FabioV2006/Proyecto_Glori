@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from './api'
+import { api, MAX_CREDIT_MONTHS } from './api'
 import type { ShopCredit } from './api'
 import { ScheduleData } from './schedule-data'
 
@@ -66,7 +66,7 @@ export function Simulator() {
       // El servidor valida el monto aunque no se pueda cargar la ficha de la tienda.
     })
   }, [])
-  const validMonths = /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120
+  const validMonths = /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= MAX_CREDIT_MONTHS
   const count = validMonths ? Number(months) * 2 : 0
   const periods = Array.from({ length: count }, (_, i) => {
     const period = edits[i] ?? standard
@@ -84,7 +84,7 @@ export function Simulator() {
   if (!error && loanLimit && Number(principal) > Number(loanLimit)) {
     error = 'El monto supera el tope de la tienda de S/ ' + loanLimit + '.'
   }
-  if (!error && !validMonths) error = 'El plazo debe ser un entero de 1 a 120 meses.'
+  if (!error && !validMonths) error = 'El plazo debe ser un entero de 1 a ' + MAX_CREDIT_MONTHS + ' meses.'
   if (!error && changeEnabled && (!/^\d+$/.test(changePeriod) || Number(changePeriod) < 2 || Number(changePeriod) > periods.length)) {
     error = 'El cambio de TEA debe empezar entre la segunda y la última cuota.'
   }
@@ -135,7 +135,7 @@ export function Simulator() {
       <div className="stack sim-field"><label>TEA (%)<input type="number" step="any" value={tea} aria-describedby="sim-tea-help"
         onChange={e=>setTea(e.target.value)}/></label><small id="sim-tea-help">Interés anual del crédito. Escribe 24 para 24 %.</small></div>
       <label>TEA de mora (%)<input type="number" step="any" value={lateTea} onChange={e=>setLateTea(e.target.value)}/></label>
-      <label>Plazo en meses<input type="number" min="1" max="120" value={months} onChange={e=>setMonths(e.target.value)}/></label>
+      <label>Plazo en meses<input type="number" min={1} max={MAX_CREDIT_MONTHS} value={months} onChange={e=>setMonths(e.target.value)}/></label>
     </div><p>Pago cada 15 días · {periods.length} periodos · Año comercial de 360 días
       {result && <> · <strong>Monto a financiar: S/ {result.principal}</strong></>}</p>
       <label className="check"><input type="checkbox" checked={changeEnabled} onChange={e=>setChangeEnabled(e.target.checked)}/> Cambiar la TEA más adelante</label>

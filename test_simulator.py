@@ -81,7 +81,7 @@ class SimulatorTests(unittest.TestCase):
 
     def test_input_rules(self):
         for name, values in dict(principal=[0,-1000000,"NaN"], tea=[0,-25], late_tea=[0,-60],
-                                 months=[0,-2,1.5,True], periods=[[],[{},{}]]).items():
+                                 months=[0,-2,1.5,True,4], periods=[[],[{},{}]]).items():
             for value in values:
                 with self.subTest(name=name, value=value), self.assertRaises(ValueError):
                     simulate({**loan("normal","normal"), name:value})

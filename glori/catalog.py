@@ -9,6 +9,7 @@ from psycopg.types.json import Jsonb
 
 from . import access, credentials, data, required
 from .db import connection
+from .finance import MAX_CREDIT_MONTHS
 
 bp = Blueprint("catalog", __name__, url_prefix="/api")
 
@@ -93,7 +94,7 @@ def client_values(payload):
         name=required(payload, "name"), document=optional(payload, "document"),
         phone=optional(payload, "phone"), email=optional(payload, "email"), currency=currency,
         credit_limit=decimal_value(payload.get("credit_limit"), "límite", money=True),
-        max_months=integer(payload, "max_months", 1, 120),
+        max_months=integer(payload, "max_months", 1, MAX_CREDIT_MONTHS),
         cutoff_day=integer(payload, "cutoff_day", 1, 31), cutoff_time=cutoff,
         payment_day=integer(payload, "payment_day", 1, 31),
         compensatory=Jsonb(rate(payload, "compensatory")), moratory=Jsonb(rate(payload, "moratory")),

@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from . import access, data
 from .catalog import insert, integer
 from .db import connection
-from .finance import PERIOD_DAYS, STORE_LOAN_CURRENCY, STORE_LOAN_LIMIT, ZERO, period_percent, quote, rate_text
+from .finance import MAX_CREDIT_MONTHS, PERIOD_DAYS, STORE_LOAN_CURRENCY, STORE_LOAN_LIMIT, ZERO, period_percent, quote, rate_text
 
 bp = Blueprint("sales", __name__, url_prefix="/api")
 
@@ -73,7 +73,7 @@ def prepare(db, payload, *, lock):
     mode = payload.get("mode", "fortnightly")
     if mode != "fortnightly":
         abort(400, "Las ventas nuevas se financian únicamente con cuotas cada 15 días.")
-    months = integer(payload, "months", 1, client["max_months"])
+    months = integer(payload, "months", 1, min(client["max_months"], MAX_CREDIT_MONTHS))
     sold_at = instant(payload.get("sold_at"))
     requested_lines = payload.get("lines")
     if not isinstance(requested_lines, list) or not 1 <= len(requested_lines) <= 100:

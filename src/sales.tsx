@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, formValues } from './api'
+import { api, formValues, MAX_CREDIT_MONTHS } from './api'
 import type { ShopCredit } from './api'
 import type { Client, Product } from './catalog'
 import { ScheduleData } from './schedule-data'
@@ -80,8 +80,8 @@ export function NewSale({ demo }: { demo: boolean }) {
       <div className="fields">
         <label>Cliente<select name="client_id" required><option value="">Selecciona un cliente</option>
           {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
-        <label>Plazo total en meses<input type="number" name="months" min={1} defaultValue={1} required aria-describedby="sale-period" />
-          <small id="sale-period">Frecuencia fija de 15 días. El primer vencimiento se cuenta desde la venta.</small></label>
+        <label>Plazo total en meses<input type="number" name="months" min={1} max={MAX_CREDIT_MONTHS} defaultValue={1} required aria-describedby="sale-period" />
+          <small id="sale-period">Hasta 3 meses (6 cuotas). La primera vence 15 días después de la venta.</small></label>
         {demo && <label>Fecha y hora de compra para demo<input name="sold_at" placeholder="2026-09-15T12:00:00-05:00" />
           <small>Formato ISO con desplazamiento horario. En blanco se toma la hora actual.</small></label>}
       </div>

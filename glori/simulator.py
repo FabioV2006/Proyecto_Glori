@@ -3,7 +3,7 @@
 import re
 from decimal import Context, Decimal, DecimalException, localcontext
 
-from .finance import (PERIOD_DAYS, STORE_LOAN_LIMIT, ZERO, billed_amounts, french_payment, installment_amounts, money,
+from .finance import (MAX_CREDIT_MONTHS, PERIOD_DAYS, STORE_LOAN_LIMIT, ZERO, billed_amounts, french_payment, installment_amounts, money,
                       period_percent, rate_text, round7)
 
 
@@ -24,8 +24,8 @@ def simulate(payload):
     tea = positive(payload["tea"], "La TEA", decimals=7)
     late_tea = positive(payload["late_tea"], "La TEA de mora", decimals=7)
     months = payload["months"]
-    if type(months) is not int or not 1 <= months <= 120:
-        raise ValueError("El plazo debe ser un entero de 1 a 120 meses.")
+    if type(months) is not int or not 1 <= months <= MAX_CREDIT_MONTHS:
+        raise ValueError(f"El plazo debe ser un entero de 1 a {MAX_CREDIT_MONTHS} meses.")
     periods = payload["periods"]
     if not isinstance(periods, list) or len(periods) != 2 * months:
         raise ValueError("Configura dos periodos de 15 días por mes.")

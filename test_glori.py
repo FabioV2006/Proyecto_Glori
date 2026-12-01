@@ -232,6 +232,11 @@ class PostgresAppTests(unittest.TestCase):
 
     def test_fortnightly_sale_persists_dates_and_collects_due_installment(self):
         shop, product, client = self.sales_fixture("VentaQuincenal")
+        above_cap = shop.post("/api/sales/preview", json=dict(
+            client_id=client, months=4, lines=[dict(product_id=product, quantity=1)],
+        ))
+        self.assertEqual(above_cap.status_code, 400)
+        self.assertIn("entre 1 y 3", above_cap.json["error"])
         self.register_sale(shop, product, client, "2026-09-15T12:00:00-05:00", "fortnightly", months=1)
         path = f"/api/clients/{client}"
         plan = shop.get(path + "/schedules").json[0]

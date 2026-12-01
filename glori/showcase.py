@@ -9,7 +9,7 @@ from werkzeug.security import generate_password_hash
 
 from .catalog import client_values, insert, product_values
 from .collections import generate, liquidate, store_payment
-from .finance import month_day, quote
+from .finance import MAX_CREDIT_MONTHS, month_day, quote
 from .sales import store_sale
 
 
@@ -53,7 +53,7 @@ def populate(db, today):
                                    ("Rosa Campos", "rosa", "1200"), ("Diego Salas", "diego", "600")]:
             customer = user(alias, "client")
             rate = dict(kind="effective", value="0.25", period_days=360)
-            values = client_values(dict(name=name, currency="PEN", credit_limit=limit, max_months=6,
+            values = client_values(dict(name=name, currency="PEN", credit_limit=limit, max_months=MAX_CREDIT_MONTHS,
                 cutoff_day=20, cutoff_time="18:00", payment_day=26, compensatory=rate,
                 moratory={**rate, "value":"0.60"}))
             client = insert(db, "clients", dict(shop_id=shop["id"], user_id=customer["id"], **values))

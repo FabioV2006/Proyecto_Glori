@@ -268,7 +268,7 @@ def create_app(test_config=None):
                         """INSERT INTO clients
                            (shop_id,user_id,name,currency,credit_limit,max_months,cutoff_day,cutoff_time,
                             payment_day,compensatory,moratory)
-                           VALUES (%s,%s,%s,'PEN',500,6,20,'18:00',26,
+                           VALUES (%s,%s,%s,'PEN',500,3,20,'18:00',26,
                               '{"kind":"effective","value":"0.24","period_days":360}',
                               '{"kind":"effective","value":"0.30","period_days":360}')
                            ON CONFLICT (user_id) DO NOTHING""",
