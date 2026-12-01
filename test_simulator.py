@@ -5,11 +5,22 @@ from glori.simulator import schedule, simulate
 
 
 def loan(*modes):
-    return dict(principal="1000", tea="25", late_tea="60", months=len(modes)//2,
+    return dict(principal="1000", tea="25", late_tea="60",
                 periods=[dict(grace=mode, days=0) for mode in modes])
 
 
 class SimulatorTests(unittest.TestCase):
+    def test_odd_quincenas_and_maximum(self):
+        for count in range(1, 7):
+            with self.subTest(count=count):
+                result = simulate(loan(*(["normal"] * count)))
+                self.assertEqual(result["period_count"], count)
+                self.assertEqual([row["day"] for row in result["rows"]], list(range(15, 15 * (count + 1), 15)))
+                self.assertEqual(result["rows"][-1]["closing"], Decimal("0.00"))
+        with self.assertRaisesRegex(ValueError, "1 a 6 cuotas"):
+            simulate(loan(*(["normal"] * 7)))
+        self.assertEqual(simulate({**loan("normal", "normal"), "months": 1})["period_count"], 2)
+
     def test_class_example_with_total_grace_and_rate_change(self):
         periods = loan("total", *["normal"] * 7)["periods"]
         with localcontext() as context:

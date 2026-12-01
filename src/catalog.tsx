@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, formValues, MAX_CREDIT_MONTHS } from './api'
+import { api, formValues, MAX_CREDIT_PERIODS } from './api'
+import { CreditTermOptions } from './credit-term'
 
 type Rate = { kind: 'effective' | 'nominal'; value: string; period_days?: number; capitalization_days?: number }
 export type Product = {
@@ -10,7 +11,7 @@ export type Product = {
 }
 export type Client = {
   id: number; name: string; active: boolean; document: string; email: string; phone: string
-  currency: string; credit_limit: string; max_months: number; cutoff_day: number; cutoff_time: string
+  currency: string; credit_limit: string; max_periods: number; cutoff_day: number; cutoff_time: string
   payment_day: number; compensatory: Rate; moratory: Rate; username: string
 }
 
@@ -71,7 +72,7 @@ export function Catalog({ mode }: { mode: 'products' | 'clients' }) {
         payload.single_allowed = (current as Product | null)?.single_allowed ?? false
         payload.monthly_allowed = values.monthly_allowed === 'on'
       } else {
-        for (const key of ['max_months', 'cutoff_day', 'payment_day']) payload[key] = Number(values[key])
+        for (const key of ['max_periods', 'cutoff_day', 'payment_day']) payload[key] = Number(values[key])
         for (const key of ['compensatory', 'moratory']) {
           const kind = values[key + '_kind']
           payload[key] = {
@@ -129,8 +130,9 @@ export function Catalog({ mode }: { mode: 'products' | 'clients' }) {
           </>}
           <Field title="Moneda" name="currency" value={client?.currency ?? 'PEN'} hint="Código de tres letras." />
           <Field title="Límite de crédito" name="credit_limit" value={client?.credit_limit ?? '500'} type="number" min={0} step="0.01" hint="Importe en la moneda pactada." />
-          <Field title="Plazo máximo en meses" name="max_months" value={client?.max_months ?? MAX_CREDIT_MONTHS}
-            type="number" min={1} max={MAX_CREDIT_MONTHS} hint="Cada mes equivale a dos cuotas quincenales." />
+          <label>Máximo de cuotas por venta<select name="max_periods" defaultValue={client?.max_periods ?? MAX_CREDIT_PERIODS}>
+            <CreditTermOptions maximum={MAX_CREDIT_PERIODS} />
+          </select></label>
           <Field title="Día de corte" name="cutoff_day" value={client?.cutoff_day ?? 20} type="number" min={1} max={31} hint="En meses cortos, se usa el último día." />
           <Field title="Hora local de corte" name="cutoff_time" value={client?.cutoff_time ?? '18:00'} type="time" step="1" hint="Una compra exactamente a esta hora entra en el ciclo." />
           <Field title="Día de pago" name="payment_day" value={client?.payment_day ?? 26} type="number" min={1} max={31} hint="El vencimiento debe quedar después del corte." />

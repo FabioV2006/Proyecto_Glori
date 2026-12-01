@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 ZERO = Decimal("0.00")
 PERIOD_DAYS = 15
-MAX_CREDIT_MONTHS = 3
+MAX_CREDIT_PERIODS = 6
 STORE_LOAN_LIMIT = Decimal("2000.00")
 STORE_LOAN_CURRENCY = "PEN"
 
@@ -104,7 +104,7 @@ def due_cutoff(due, zone):
     return datetime.combine(due - timedelta(days=1), time.max, ZoneInfo(zone)).astimezone(timezone.utc)
 
 
-def quote(principal, sold_at, zone, terms, mode, months):
+def quote(principal, sold_at, zone, terms, mode, term):
     local_date, cutoff_at, anchor = cycle(
         sold_at, zone, terms["cutoff_day"], terms["cutoff_time"], terms["payment_day"]
     )
@@ -122,7 +122,7 @@ def quote(principal, sold_at, zone, terms, mode, months):
     single_interest = interest(principal, rate, days) if mode == "single" else ZERO
     if fortnightly:
         with localcontext(Context(prec=55)):
-            periods = months * 2
+            periods = term
             effective = period_percent(rate, PERIOD_DAYS)
             fixed = french_payment(financed, effective, [False] * periods)
             balance = financed
@@ -134,7 +134,7 @@ def quote(principal, sold_at, zone, terms, mode, months):
                 balance = closing
     elif monthly:
         with localcontext(Context(prec=55)):
-            periods = months
+            periods = term
             period_factor = factor(rate, 30)
             effective = period_factor - 1
             fixed = money(financed / sum(period_factor ** -n for n in range(1, periods + 1)))

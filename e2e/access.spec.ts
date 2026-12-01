@@ -5,7 +5,7 @@ test('el simulador recalcula plazo, gracia y mora y bloquea entradas inválidas'
   await page.goto('/')
   await page.getByRole('button', { name: 'Entrar a Bodegas Gloria' }).click()
   await page.getByRole('button', { name: 'Simulador' }).click()
-  await page.getByLabel('Plazo en meses').fill('2')
+  await page.getByLabel('Cantidad de cuotas').selectOption('4')
   const table = page.getByRole('table')
   const rows = table.locator('tbody tr')
   await expect(rows).toHaveCount(4)
@@ -36,7 +36,7 @@ test('el simulador recalcula plazo, gracia y mora y bloquea entradas inválidas'
   await expect(page.getByLabel('Días de demora del periodo 2')).toHaveValue('5')
   await expect(rows).toHaveCount(4)
   await page.getByRole('button', { name: 'Pago puntual' }).click()
-  await expect(details).toContainText('1 mes')
+  await expect(details).toContainText('30 días')
   await expect(rows).toHaveCount(2)
   const price = page.getByLabel('Precio de venta (S/)', {exact: true})
   await expect(price).toHaveAttribute('max', '2000.00')
@@ -44,11 +44,16 @@ test('el simulador recalcula plazo, gracia y mora y bloquea entradas inválidas'
   await expect(page.getByRole('alert')).toContainText('tope de la tienda de S/ 2000.00')
   await price.fill('2000.00')
   await expect(details).toContainText('S/ 2000.00')
-  const term = page.getByLabel('Plazo en meses')
-  await expect(term).toHaveAttribute('max', '3')
-  await term.fill('4')
-  await expect(page.getByRole('alert')).toContainText('1 a 3 meses')
-  await term.fill('3')
+  const term = page.getByLabel('Cantidad de cuotas')
+  await expect(term.locator('option')).toHaveCount(6)
+  await term.selectOption('5')
+  await expect(rows).toHaveCount(5)
+  await expect(rows.last()).toContainText('5 / 75')
+  await expect(details).toContainText('75 días')
+  await term.selectOption('1')
+  await expect(rows).toHaveCount(1)
+  await expect(details).toContainText('15 días')
+  await term.selectOption('6')
   await expect(rows).toHaveCount(6)
 })
 
@@ -153,7 +158,7 @@ async function commerceFixture(page: Page) {
   const rate = { kind: 'effective', value: '0.24', period_days: 360 }
   const client = await page.request.post('/api/clients', { data: {
     name: 'Cliente ' + suffix, username: 'cliente.' + suffix, password: 'Glori-e2e-2026',
-    currency: 'PEN', credit_limit: '500.00', max_months: 3, cutoff_day: 20,
+    currency: 'PEN', credit_limit: '500.00', max_periods: 5, cutoff_day: 20,
     cutoff_time: '18:00', payment_day: 26, compensatory: rate,
     moratory: { ...rate, value: '0.30' },
   } })
@@ -162,13 +167,16 @@ async function commerceFixture(page: Page) {
   return { product: await product.json(), client: await client.json() }
 }
 
-test('el comercio confirma dos cuotas a 15 días y valida el límite de crédito', async ({ page }) => {
+test('el comercio confirma cinco cuotas a 15 días y valida el límite de crédito', async ({ page }) => {
   await page.goto('/')
   await login(page, 'gloria.admin')
   await expect(page.getByRole('heading', { name: 'Inicio' })).toBeVisible()
   const { product, client } = await commerceFixture(page)
   await page.getByRole('button', { name: 'Ventas al crédito' }).click()
   await page.locator('select[name=client_id]').selectOption(String(client.id))
+  const term = page.getByLabel('Cantidad de cuotas')
+  await expect(term.locator('option')).toHaveCount(5)
+  await term.selectOption('5')
   await expect(page.getByLabel('Modalidad')).toHaveCount(0)
   await page.locator('select[name=product_0]').selectOption(String(product.id))
   await page.getByLabel('Fecha y hora de compra para demo').fill('2026-09-15T12:00:00-05:00')
@@ -177,8 +185,8 @@ test('el comercio confirma dos cuotas a 15 días y valida el límite de crédito
   await expect(page.getByRole('alert')).toContainText('supera el crédito disponible de PEN 500.00')
   await page.getByLabel('Cantidad 1').fill('1')
   await page.getByRole('button', { name: 'Previsualizar' }).click()
-  await expect(page.getByText('Frecuencia · Cada 15 días · 2 cuotas')).toBeVisible()
-  for (const date of ['2026-09-30', '2026-10-15']) {
+  await expect(page.getByText('Frecuencia · Cada 15 días · 5 cuotas')).toBeVisible()
+  for (const date of ['2026-09-30', '2026-10-15', '2026-10-30', '2026-11-14', '2026-11-29']) {
     await expect(page.getByRole('cell', { name: date })).toBeVisible()
   }
   await page.getByRole('button', { name: 'Confirmar venta' }).click()
@@ -186,8 +194,9 @@ test('el comercio confirma dos cuotas a 15 días y valida el límite de crédito
   await page.getByRole('button', { name: 'Cronogramas' }).click()
   await page.locator('select[name=client]').selectOption(String(client.id))
   await page.getByRole('button', { name: 'Consultar cronogramas' }).click()
-  await expect(page.getByRole('cell', { name: '2026-10-15' })).toBeVisible()
+  await expect(page.getByRole('cell', { name: '2026-11-29' })).toBeVisible()
   await expect(page.getByLabel('Datos del cronograma')).toContainText('Cada 15 días')
+  await expect(page.getByLabel('Datos del cronograma')).toContainText('75 días')
   await expect(page.getByRole('columnheader', { name: 'TEP (15 días)' })).toBeVisible()
   await page.getByRole('button', { name: 'Ver ejemplos quincenales' }).click()
   await expect(page.getByRole('button', { name: 'Cargar ejemplo de bodega' })).toBeVisible()

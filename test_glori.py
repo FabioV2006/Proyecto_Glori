@@ -231,18 +231,35 @@ class PostgresAppTests(unittest.TestCase):
         return sale.json
 
     def test_fortnightly_sale_persists_dates_and_collects_due_installment(self):
+        from glori.db import connection
+
         shop, product, client = self.sales_fixture("VentaQuincenal")
+        with self.app.app_context():
+            db = connection()
+            db.execute("UPDATE clients SET max_periods=5 WHERE id=%s", (client,))
+            db.commit()
+        payload = dict(client_id=client, sold_at="2026-09-15T12:00:00-05:00",
+                       lines=[dict(product_id=product, quantity=1)])
         above_cap = shop.post("/api/sales/preview", json=dict(
-            client_id=client, months=4, lines=[dict(product_id=product, quantity=1)],
+            payload, period_count=6,
         ))
         self.assertEqual(above_cap.status_code, 400)
-        self.assertIn("entre 1 y 3", above_cap.json["error"])
-        self.register_sale(shop, product, client, "2026-09-15T12:00:00-05:00", "fortnightly", months=1)
+        self.assertIn("1 a 5 cuotas", above_cap.json["error"])
+        payload["period_count"] = 5
+        preview = shop.post("/api/sales/preview", json=payload)
+        self.assertEqual(preview.status_code, 200, preview.json)
+        sale = shop.post("/api/sales", json={**payload, "expected": preview.json["expected"]})
+        self.assertEqual(sale.status_code, 201, sale.json)
+        with self.app.app_context():
+            stored = connection().execute("SELECT period_count,months FROM sales WHERE id=%s",
+                                          (sale.json["id"],)).fetchone()
+            self.assertEqual(stored, dict(period_count=5, months=None))
         path = f"/api/clients/{client}"
         plan = shop.get(path + "/schedules").json[0]
-        self.assertEqual((plan["mode"], plan["months"], plan["period_days"]), ("fortnightly", 1, 15))
+        self.assertEqual((plan["mode"], plan["period_count"], plan["period_days"]), ("fortnightly", 5, 15))
         self.assertEqual(plan["period_rate"], "0.9003262")
-        self.assertEqual([row["due"] for row in plan["installments"]], ["2026-09-30", "2026-10-15"])
+        self.assertEqual([row["due"] for row in plan["installments"]],
+                         ["2026-09-30", "2026-10-15", "2026-10-30", "2026-11-14", "2026-11-29"])
         self.assertEqual(plan["installments"][-1]["closing"], "0.00")
         now = "2026-10-01T12:00:00-05:00"
         account = shop.post(path + "/account", json={"as_of": now}).json
@@ -254,7 +271,7 @@ class PostgresAppTests(unittest.TestCase):
         ))
         self.assertEqual(payment.status_code, 201, payment.json)
         plan = shop.get(path + "/schedules").json[0]
-        self.assertEqual([row["paid"] for row in plan["installments"]], [True, False])
+        self.assertEqual([row["paid"] for row in plan["installments"]], [True] + [False] * 4)
         for obsolete_mode in ("single", "monthly"):
             response = shop.post("/api/sales/preview", json=dict(
                 client_id=client, mode=obsolete_mode, months=1,

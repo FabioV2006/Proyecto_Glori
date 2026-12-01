@@ -9,7 +9,7 @@ from psycopg.types.json import Jsonb
 
 from . import access, credentials, data, required
 from .db import connection
-from .finance import MAX_CREDIT_MONTHS
+from .finance import MAX_CREDIT_PERIODS
 
 bp = Blueprint("catalog", __name__, url_prefix="/api")
 
@@ -18,6 +18,16 @@ def integer(payload, field, low, high):
     value = payload.get(field)
     if type(value) is not int or not low <= value <= high:
         abort(400, f"{field} debe ser un entero entre {low} y {high}.")
+    return value
+
+
+def credit_periods(payload, field, legacy_field, maximum=MAX_CREDIT_PERIODS):
+    if field not in payload and legacy_field in payload:
+        months = integer(payload, legacy_field, 1, maximum // 2)
+        return months * 2
+    value = payload.get(field)
+    if type(value) is not int or not 1 <= value <= maximum:
+        abort(400, f"Selecciona de 1 a {maximum} cuotas quincenales.")
     return value
 
 
@@ -94,7 +104,7 @@ def client_values(payload):
         name=required(payload, "name"), document=optional(payload, "document"),
         phone=optional(payload, "phone"), email=optional(payload, "email"), currency=currency,
         credit_limit=decimal_value(payload.get("credit_limit"), "límite", money=True),
-        max_months=integer(payload, "max_months", 1, MAX_CREDIT_MONTHS),
+        max_periods=credit_periods(payload, "max_periods", "max_months"),
         cutoff_day=integer(payload, "cutoff_day", 1, 31), cutoff_time=cutoff,
         payment_day=integer(payload, "payment_day", 1, 31),
         compensatory=Jsonb(rate(payload, "compensatory")), moratory=Jsonb(rate(payload, "moratory")),
@@ -124,7 +134,7 @@ def update(db, table, record_id, values):
 
 
 def serialize_client(row):
-    return {**row, "cutoff_time": row["cutoff_time"].isoformat()}
+    return {**row, "max_months": row["max_periods"] // 2, "cutoff_time": row["cutoff_time"].isoformat()}
 
 
 @bp.get("/products")

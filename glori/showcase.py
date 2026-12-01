@@ -9,7 +9,7 @@ from werkzeug.security import generate_password_hash
 
 from .catalog import client_values, insert, product_values
 from .collections import generate, liquidate, store_payment
-from .finance import MAX_CREDIT_MONTHS, month_day, quote
+from .finance import MAX_CREDIT_PERIODS, month_day, quote
 from .sales import store_sale
 
 
@@ -53,7 +53,7 @@ def populate(db, today):
                                    ("Rosa Campos", "rosa", "1200"), ("Diego Salas", "diego", "600")]:
             customer = user(alias, "client")
             rate = dict(kind="effective", value="0.25", period_days=360)
-            values = client_values(dict(name=name, currency="PEN", credit_limit=limit, max_months=MAX_CREDIT_MONTHS,
+            values = client_values(dict(name=name, currency="PEN", credit_limit=limit, max_periods=MAX_CREDIT_PERIODS,
                 cutoff_day=20, cutoff_time="18:00", payment_day=26, compensatory=rate,
                 moratory={**rate, "value":"0.60"}))
             client = insert(db, "clients", dict(shop_id=shop["id"], user_id=customer["id"], **values))
@@ -63,19 +63,19 @@ def populate(db, today):
         def at(offset, day, hour=12):
             return datetime.combine(month_day(today.date(), offset, day), time(hour), zone)
 
-        def sale(client, when, months, basket):
+        def sale(client, when, periods, basket):
             lines = [dict(product_id=p["id"], product_name=p["name"], description=p["description"],
                           unit=p["unit"], quantity=n, price=p["credit_price"]) for p,n in basket]
             principal = sum(line["price"] * line["quantity"] for line in lines)
-            plan = quote(principal, when, zone.key, client, "fortnightly", months)
-            store_sale(db, client, "fortnightly", months, lines, plan)
+            plan = quote(principal, when, zone.key, client, "fortnightly", periods)
+            store_sale(db, client, "fortnightly", periods, lines, plan)
 
         rice, milk, eggs, coffee, basket = products
-        sale(ana, at(-1, 10), 3, [(basket, 3)])
-        sale(luis, at(-1, 1), 1, [(rice, 2), (milk, 1)])
-        sale(luis, at(-1, 2), 1, [(eggs, 1), (coffee, 2)])
-        sale(rosa, at(-2, 15), 1, [(basket, 2), (coffee, 1)])
-        sale(rosa, today - timedelta(minutes=1), 3, [(milk, 2), (rice, 1)])
+        sale(ana, at(-1, 10), 6, [(basket, 3)])
+        sale(luis, at(-1, 1), 2, [(rice, 2), (milk, 1)])
+        sale(luis, at(-1, 2), 2, [(eggs, 1), (coffee, 2)])
+        sale(rosa, at(-2, 15), 2, [(basket, 2), (coffee, 1)])
+        sale(rosa, today - timedelta(minutes=1), 6, [(milk, 2), (rice, 1)])
         for client, when in [(ana, at(-1, 26)), (rosa, at(-1, 29))]:
             generate(db, client, when)
             due = liquidate(db, client, when)

@@ -5,9 +5,9 @@ from flask import Blueprint, abort, current_app, g, jsonify
 from psycopg.types.json import Jsonb
 
 from . import access, data
-from .catalog import insert, integer
+from .catalog import credit_periods, insert, integer
 from .db import connection
-from .finance import MAX_CREDIT_MONTHS, PERIOD_DAYS, STORE_LOAN_CURRENCY, STORE_LOAN_LIMIT, ZERO, period_percent, quote, rate_text
+from .finance import PERIOD_DAYS, STORE_LOAN_CURRENCY, STORE_LOAN_LIMIT, ZERO, period_percent, quote, rate_text
 
 bp = Blueprint("sales", __name__, url_prefix="/api")
 
@@ -73,7 +73,7 @@ def prepare(db, payload, *, lock):
     mode = payload.get("mode", "fortnightly")
     if mode != "fortnightly":
         abort(400, "Las ventas nuevas se financian únicamente con cuotas cada 15 días.")
-    months = integer(payload, "months", 1, min(client["max_months"], MAX_CREDIT_MONTHS))
+    periods = credit_periods(payload, "period_count", "months", client["max_periods"])
     sold_at = instant(payload.get("sold_at"))
     requested_lines = payload.get("lines")
     if not isinstance(requested_lines, list) or not 1 <= len(requested_lines) <= 100:
@@ -116,7 +116,7 @@ def prepare(db, payload, *, lock):
         abort(409, f"La tienda solo tiene S/ {capacity['loan_available']:.2f} disponibles para prestar "
                    f"de su tope de S/ {capacity['loan_limit']:.2f}.")
     try:
-        plan = quote(principal, sold_at, client["timezone"], client, mode, months)
+        plan = quote(principal, sold_at, client["timezone"], client, mode, periods)
     except (DecimalException, ValueError):
         abort(400, "No se pudo calcular el cronograma. Revisa el plazo y la tasa del cliente.")
     scope = (client["shop_id"], client["id"], plan["cutoff_at"])
@@ -125,7 +125,7 @@ def prepare(db, payload, *, lock):
            AND due=%s AND currency=%s""", (*scope, plan["reference_due"], client["currency"]),
     ).fetchone():
         abort(409, "Ya se emitió el estado de cuenta de ese ciclo.")
-    return client, mode, months, lines, plan, credit, capacity
+    return client, mode, periods, lines, plan, credit, capacity
 
 
 def quote_key(plan, client, mode, lines):
@@ -157,10 +157,10 @@ def preview():
 def confirm():
     db = connection()
     payload = data()
-    client, mode, months, lines, plan, credit, capacity = prepare(db, payload, lock=True)
+    client, mode, periods, lines, plan, credit, capacity = prepare(db, payload, lock=True)
     if payload.get("expected") != quote_key(plan, client, mode, lines):
         abort(409, "La cotización cambió. Revisa la nueva vista previa antes de confirmar.")
-    sale = store_sale(db, client, mode, months, lines, plan)
+    sale = store_sale(db, client, mode, periods, lines, plan)
     capacity["loan_available"] -= plan["financed_principal"]
     db.commit()
     return jsonify({
@@ -170,9 +170,9 @@ def confirm():
     }), 201
 
 
-def store_sale(db, client, mode, months, lines, plan):
+def store_sale(db, client, mode, term, lines, plan):
     terms = {key: client[key] for key in (
-        "cutoff_day", "payment_day", "compensatory", "moratory", "timezone", "max_months",
+        "cutoff_day", "payment_day", "compensatory", "moratory", "timezone", "max_periods",
     )}
     terms["cutoff_time"] = client["cutoff_time"].isoformat()
     if mode == "fortnightly":
@@ -181,7 +181,8 @@ def store_sale(db, client, mode, months, lines, plan):
     sale = insert(db, "sales", {
         **{key: value for key, value in plan.items() if key != "installments"},
         "shop_id": shop_id, "client_id": client["id"], "currency": client["currency"],
-        "mode": mode, "months": months, "terms": Jsonb(terms),
+        "mode": mode, "months": term if mode != "fortnightly" else None,
+        "period_count": term if mode == "fortnightly" else None, "terms": Jsonb(terms),
         "principal_pending": plan["financed_principal"],
     })
     for item in lines:
@@ -203,7 +204,7 @@ def schedules(client_id):
     client = client_for_shop(db, client_id)
     rows = db.execute(
         """SELECT id,sold_at,cutoff_at,reference_due,currency,capital,financed_principal,
-                  principal_pending,grace_days,grace_interest,terms,mode,months
+                  principal_pending,grace_days,grace_interest,terms,mode,months,period_count
            FROM sales WHERE shop_id=%s AND client_id=%s AND mode IN ('monthly','fortnightly')
            ORDER BY sold_at DESC,id DESC""", (client["shop_id"], client_id),
     ).fetchall()

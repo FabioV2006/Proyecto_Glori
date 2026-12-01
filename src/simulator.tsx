@@ -1,23 +1,24 @@
 import { useEffect, useState } from 'react'
-import { api, MAX_CREDIT_MONTHS } from './api'
+import { api, MAX_CREDIT_PERIODS } from './api'
 import type { ShopCredit } from './api'
+import { CreditTermOptions } from './credit-term'
 import { ScheduleData } from './schedule-data'
 
 type Period = { grace: string; days: string }
 type Row = { period: number; day: number; opening: string; interest: string; payment: string; capital: string;
   closing: string; tea: string; rate_percent: string; late_percent: string; penalty: string; total: string }
-type Result = { principal: string; price: string; months: number;
+type Result = { principal: string; price: string; period_count: number;
   period_days: number; late_tea: string; total: string; interest: string; penalty: string; rows: Row[] }
 const standard = { grace: 'normal', days: '0' }
 const cashFields = ['opening', 'interest', 'payment', 'capital', 'closing'] as const
-type Example = { price: string; tea: string; lateTea: string; months: string;
+type Example = { price: string; tea: string; lateTea: string; count: number;
   change: { period: string; tea: string } | null; edits: Record<number, Period> }
 const examples = {
-  bodega: { price: '400', tea: '24', lateTea: '30', months: '3',
+  bodega: { price: '400', tea: '24', lateTea: '30', count: 6,
     change: { period: '4', tea: '20' }, edits: {0: {grace: 'total', days: '0'}, 3: {grace: 'normal', days: '3'}} },
-  atraso: { price: '500', tea: '25', lateTea: '60', months: '2',
+  atraso: { price: '500', tea: '25', lateTea: '60', count: 4,
     change: null, edits: {1: {grace: 'normal', days: '5'}} },
-  puntual: { price: '240', tea: '18', lateTea: '30', months: '1',
+  puntual: { price: '240', tea: '18', lateTea: '30', count: 2,
     change: null, edits: {} },
 } satisfies Record<string, Example>
 
@@ -57,7 +58,7 @@ export function Simulator() {
   const [newTea, setNewTea] = useState('20')
   const [changePeriod, setChangePeriod] = useState('4')
   const [lateTea, setLateTea] = useState('60')
-  const [months, setMonths] = useState('3')
+  const [count, setCount] = useState(MAX_CREDIT_PERIODS)
   const [edits, setEdits] = useState<Record<number, Period>>({})
   const [answer, setAnswer] = useState<{ key: string; result?: Result; error?: string }>()
   const [loanLimit, setLoanLimit] = useState<string>()
@@ -66,8 +67,6 @@ export function Simulator() {
       // El servidor valida el monto aunque no se pueda cargar la ficha de la tienda.
     })
   }, [])
-  const validMonths = /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= MAX_CREDIT_MONTHS
-  const count = validMonths ? Number(months) * 2 : 0
   const periods = Array.from({ length: count }, (_, i) => {
     const period = edits[i] ?? standard
     return i === count - 1 && period.grace === 'total' ? standard : period
@@ -84,7 +83,6 @@ export function Simulator() {
   if (!error && loanLimit && Number(principal) > Number(loanLimit)) {
     error = 'El monto supera el tope de la tienda de S/ ' + loanLimit + '.'
   }
-  if (!error && !validMonths) error = 'El plazo debe ser un entero de 1 a ' + MAX_CREDIT_MONTHS + ' meses.'
   if (!error && changeEnabled && (!/^\d+$/.test(changePeriod) || Number(changePeriod) < 2 || Number(changePeriod) > periods.length)) {
     error = 'El cambio de TEA debe empezar entre la segunda y la última cuota.'
   }
@@ -92,7 +90,7 @@ export function Simulator() {
   if (!error && periods.some(row => !/^\d+$/.test(row.days) || !Number.isSafeInteger(Number(row.days)))) {
     error = 'Los días de demora deben ser enteros mayores o iguales a cero.'
   }
-  const key = JSON.stringify({ principal, tea, late_tea: lateTea, months: Number(months),
+  const key = JSON.stringify({ principal, tea, late_tea: lateTea,
     rate_change: changeEnabled ? { period: Number(changePeriod), tea: newTea } : null,
     periods: periods.map(row => ({ grace: row.grace, days: Number(row.days) })) })
   useEffect(() => {
@@ -115,7 +113,7 @@ export function Simulator() {
     setPrincipal(example.price)
     setTea(example.tea)
     setLateTea(example.lateTea)
-    setMonths(example.months)
+    setCount(example.count)
     setChangeEnabled(example.change !== null)
     setChangePeriod(example.change?.period ?? '2')
     setNewTea(example.change?.tea ?? '20')
@@ -135,10 +133,15 @@ export function Simulator() {
       <div className="stack sim-field"><label>TEA (%)<input type="number" step="any" value={tea} aria-describedby="sim-tea-help"
         onChange={e=>setTea(e.target.value)}/></label><small id="sim-tea-help">Interés anual del crédito. Escribe 24 para 24 %.</small></div>
       <label>TEA de mora (%)<input type="number" step="any" value={lateTea} onChange={e=>setLateTea(e.target.value)}/></label>
-      <label>Plazo en meses<input type="number" min={1} max={MAX_CREDIT_MONTHS} value={months} onChange={e=>setMonths(e.target.value)}/></label>
-    </div><p>Pago cada 15 días · {periods.length} periodos · Año comercial de 360 días
+      <label>Cantidad de cuotas<select value={count} onChange={e => {
+        const next = Number(e.target.value)
+        setCount(next)
+        if (next === 1) setChangeEnabled(false)
+        else if (Number(changePeriod) > next) setChangePeriod(String(next))
+      }}><CreditTermOptions maximum={MAX_CREDIT_PERIODS}/></select></label>
+    </div><p>Pago cada 15 días · Año comercial de 360 días
       {result && <> · <strong>Monto a financiar: S/ {result.principal}</strong></>}</p>
-      <label className="check"><input type="checkbox" checked={changeEnabled} onChange={e=>setChangeEnabled(e.target.checked)}/> Cambiar la TEA más adelante</label>
+      {count > 1 && <label className="check"><input type="checkbox" checked={changeEnabled} onChange={e=>setChangeEnabled(e.target.checked)}/> Cambiar la TEA más adelante</label>}
       {changeEnabled && <div className="fields">
         <label>Desde el periodo<input type="number" min="2" max={periods.length} value={changePeriod} onChange={e=>setChangePeriod(e.target.value)}/></label>
         <label>Nueva TEA (%)<input type="number" step="any" value={newTea} onChange={e=>setNewTea(e.target.value)}/></label>
@@ -149,8 +152,8 @@ export function Simulator() {
         ['Precio de venta', 'S/ ' + result.price],
         ['Préstamo', 'S/ ' + result.principal],
         ['Frecuencia', 'Cada ' + result.period_days + ' días'],
-        ['Plazo', result.months + (result.months === 1 ? ' mes' : ' meses')],
-        ['N.º de periodos', String(result.rows.length)],
+        ['Plazo', result.period_count * result.period_days + ' días'],
+        ['N.º de periodos', String(result.period_count)],
         ['TEA de mora', result.late_tea + ' %'],
       ]} />}
       <p>La TEP es la tasa efectiva de cada quincena. Con gracia total, el interés se suma al saldo y no hay cuota exigible. Los días de demora se ingresan únicamente en cuotas sin gracia.</p>

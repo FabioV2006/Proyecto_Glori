@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
-import { api, formValues, MAX_CREDIT_MONTHS } from './api'
+import { api, formValues, MAX_CREDIT_PERIODS } from './api'
 import type { ShopCredit } from './api'
 import type { Client, Product } from './catalog'
 import { ScheduleData } from './schedule-data'
+import { CreditTermOptions } from './credit-term'
 
 type Line = { product_id: number; quantity: number }
-type SaleInput = { client_id: number; months: number; lines: Line[]; sold_at?: string }
+type SaleInput = { client_id: number; period_count: number; lines: Line[]; sold_at?: string }
 type Installment = { sequence: number; due: string; opening: string; interest: string; capital: string; amount: string; closing: string; paid?: boolean }
 type Quote = ShopCredit & {
   id?: number; capital: string; reference_due: string; currency: string
@@ -27,6 +28,8 @@ function ScheduleTable({ installments, rates, showPayment = false }: { installme
 export function NewSale({ demo }: { demo: boolean }) {
   const [clients, setClients] = useState<Client[]>([])
   const [products, setProducts] = useState<Product[]>([])
+  const [clientId, setClientId] = useState(0)
+  const [count, setCount] = useState(2)
   const [lines, setLines] = useState<Line[]>([{ product_id: 0, quantity: 1 }])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -41,13 +44,14 @@ export function NewSale({ demo }: { demo: boolean }) {
     }).catch(failure => setError(failure.message))
   }, [])
   const allowed = products.filter(product => product.monthly_allowed)
+  const maximum = clients.find(client => client.id === clientId)?.max_periods ?? MAX_CREDIT_PERIODS
   const changeLine = (index: number, changes: Partial<Line>) => setLines(rows =>
     rows.map((row, i) => i === index ? { ...row, ...changes } : row))
 
   async function requestPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const values = formValues(event.currentTarget)
-    const payload = { client_id: Number(values.client_id), months: Number(values.months), lines,
+    const payload = { client_id: clientId, period_count: Math.min(count, maximum), lines,
       ...(values.sold_at ? { sold_at: String(values.sold_at) } : {}) }
     setBusy(true)
     setError('')
@@ -78,10 +82,11 @@ export function NewSale({ demo }: { demo: boolean }) {
     {error && <p className="error" role="alert">{error}</p>}
     <form className="stack panel" onChange={() => setPreview(undefined)} onSubmit={requestPreview}>
       <div className="fields">
-        <label>Cliente<select name="client_id" required><option value="">Selecciona un cliente</option>
+        <label>Cliente<select name="client_id" required value={clientId || ''} onChange={event => setClientId(Number(event.target.value))}><option value="">Selecciona un cliente</option>
           {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
-        <label>Plazo total en meses<input type="number" name="months" min={1} max={MAX_CREDIT_MONTHS} defaultValue={1} required aria-describedby="sale-period" />
-          <small id="sale-period">Hasta 3 meses (6 cuotas). La primera vence 15 días después de la venta.</small></label>
+        <label>Cantidad de cuotas<select name="period_count" value={Math.min(count, maximum)} onChange={event => setCount(Number(event.target.value))} aria-describedby="sale-period">
+          <CreditTermOptions maximum={maximum} />
+        </select><small id="sale-period">La primera vence 15 días después de la venta.</small></label>
         {demo && <label>Fecha y hora de compra para demo<input name="sold_at" placeholder="2026-09-15T12:00:00-05:00" />
           <small>Formato ISO con desplazamiento horario. En blanco se toma la hora actual.</small></label>}
       </div>
@@ -117,7 +122,8 @@ export function NewSale({ demo }: { demo: boolean }) {
 
 type SavedSchedule = {
   id: number; currency: string; capital: string; principal_pending: string
-  financed_principal: string; tea: string; period_rate: string; period_days: number; months: number
+  financed_principal: string; tea: string; period_rate: string; period_days: number
+  months: number | null; period_count: number | null
   grace_days: number; grace_interest: string; installments: Installment[]
 }
 
@@ -157,7 +163,8 @@ export function Schedules({ openSimulator }: { openSimulator: () => void }) {
         ['Precio de venta', row.currency + ' ' + row.capital],
         ['Préstamo', row.currency + ' ' + row.capital],
         ['Frecuencia', row.period_days === 15 ? 'Cada 15 días' : 'Mensual (mes comercial de 30 días)'],
-        ['Plazo total', row.months + (row.months === 1 ? ' mes' : ' meses')],
+        ['Plazo total', row.period_count !== null ? row.period_count * row.period_days + ' días'
+          : row.months + (row.months === 1 ? ' mes' : ' meses')],
         ['N.º de periodos', String(row.installments.length)],
         ['Gracia inicial', row.grace_days ? row.grace_days + ' días antes de las cuotas' : 'Sin gracia'],
         ['Saldo tras la gracia', row.currency + ' ' + row.financed_principal],

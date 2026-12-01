@@ -1,9 +1,9 @@
-"""Préstamo simulado, en meses comerciales y quincenas vencidas."""
+"""Préstamo simulado en quincenas vencidas."""
 
 import re
 from decimal import Context, Decimal, DecimalException, localcontext
 
-from .finance import (MAX_CREDIT_MONTHS, PERIOD_DAYS, STORE_LOAN_LIMIT, ZERO, billed_amounts, french_payment, installment_amounts, money,
+from .finance import (MAX_CREDIT_PERIODS, PERIOD_DAYS, STORE_LOAN_LIMIT, ZERO, billed_amounts, french_payment, installment_amounts, money,
                       period_percent, rate_text, round7)
 
 
@@ -15,20 +15,21 @@ def positive(value, label, decimals=16):
 
 
 def simulate(payload):
-    required = {"principal", "tea", "late_tea", "months", "periods"}
-    if not required <= payload.keys() or payload.keys() - required - {"rate_change"}:
+    required = {"principal", "tea", "late_tea", "periods"}
+    if not required <= payload.keys() or payload.keys() - required - {"rate_change", "months"}:
         raise ValueError("Indica monto, TEA, TEA de mora, plazo y configuración por periodo.")
     principal = positive(payload["principal"], "El monto", decimals=2)
     if principal > STORE_LOAN_LIMIT:
         raise ValueError(f"El monto supera el tope de la tienda de S/ {STORE_LOAN_LIMIT:.2f}.")
     tea = positive(payload["tea"], "La TEA", decimals=7)
     late_tea = positive(payload["late_tea"], "La TEA de mora", decimals=7)
-    months = payload["months"]
-    if type(months) is not int or not 1 <= months <= MAX_CREDIT_MONTHS:
-        raise ValueError(f"El plazo debe ser un entero de 1 a {MAX_CREDIT_MONTHS} meses.")
     periods = payload["periods"]
-    if not isinstance(periods, list) or len(periods) != 2 * months:
-        raise ValueError("Configura dos periodos de 15 días por mes.")
+    if not isinstance(periods, list) or not 1 <= len(periods) <= MAX_CREDIT_PERIODS:
+        raise ValueError(f"Selecciona de 1 a {MAX_CREDIT_PERIODS} cuotas quincenales.")
+    if "months" in payload:
+        months = payload["months"]
+        if type(months) is not int or 2 * months != len(periods):
+            raise ValueError("El plazo anterior en meses debe coincidir con las cuotas.")
     for row in periods:
         if not isinstance(row, dict) or row.get("grace") not in ("normal", "total"):
             raise ValueError("Selecciona Sin gracia o Gracia total.")
@@ -52,7 +53,8 @@ def simulate(payload):
                 start, new_tea = change
                 annual[start:] = [new_tea] * (len(periods) - start)
             result = schedule(principal, annual, late_tea / 100, periods)
-            return {**result, "price": money(principal), "months": months,
+            return {**result, "price": money(principal), "period_count": len(periods),
+                    "months": len(periods) // 2 if len(periods) % 2 == 0 else None,
                     "period_days": PERIOD_DAYS, "late_tea": rate_text(late_tea)}
     except DecimalException as exc:
         raise ValueError("El resultado excede la precisión admitida. Revisa las tasas y los días.") from exc

@@ -1,5 +1,6 @@
 export type ShopCredit = { loan_limit: string; loan_available: string }
-export const MAX_CREDIT_MONTHS = 3
+export const MAX_CREDIT_PERIODS = 6
+export const CREDIT_PERIOD_DAYS = 15
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch('/api' + path, {

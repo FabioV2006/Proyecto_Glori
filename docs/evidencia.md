@@ -2,7 +2,7 @@
 
 ## Versión para la sustentación
 
-En **Ventas al crédito**, elige un cliente y un plazo en meses comerciales. La frecuencia es de 15 días y un mes genera dos cuotas. **Previsualizar** muestra el cronograma y valida el crédito disponible. Al confirmar, se guardan la tasa efectiva del periodo y los vencimientos pactados. Los flujos mensual y de pago único de las secciones históricas se conservan como evidencia de etapas anteriores.
+En **Simulador** y **Ventas al crédito**, selecciona directamente de 1 a 6 cuotas. Cada periodo dura 15 días. Por ejemplo, 5 cuotas tienen un plazo de 75 días y 6 cuotas de 90 días. En **Clientes** se puede fijar un máximo por cliente. **Previsualizar** muestra el cronograma y valida el crédito disponible. Al confirmar, se guardan la cantidad de cuotas, la tasa efectiva del periodo y los vencimientos pactados. Las ventas históricas conservan sus cronogramas.
 
 Las tasas operativas se redondean como porcentajes a siete decimales con `ROUND_HALF_UP` antes de usarse. El factor de anualidad, la cuota, el interés y los saldos de trabajo también se redondean a siete decimales. La tabla muestra importes cobrables en céntimos y la última cuota cancela el saldo. En la captura semestral anterior, las cuotas del tramo al 8 % eran S/ 251 372,54. Al aplicar la nueva regla, las tres primeras de ese tramo son S/ 251 372,55 y la última, S/ 251 372,51.
 
@@ -15,7 +15,7 @@ Al iniciar, `seed-showcase` archiva la tienda sintética anterior y crea la vers
 | `shops`, `users` | Zona IANA, usuario, perfil y pertenencia | Estado activo, hash y alcance de acceso |
 | `products`, `clients` | Imagen, unidad y precios `NUMERIC(18,2)`. Moneda, límite, plazo, corte local, pago y tasas originales por cliente | Catálogo habilitado y condiciones validadas |
 | `sales`, `sale_lines` | Cliente, productos, fecha, modalidad y cantidades | Condiciones pactadas, precios históricos, capital original y pendiente, gracia, interés y vencimiento |
-| `installments` | Venta mensual | Número, vencimiento, saldo inicial, compensatorio, amortización, pago y saldo final |
+| `installments` | Venta financiada | Número, vencimiento, saldo inicial, compensatorio, amortización, pago y saldo final |
 | `statements`, `statement_sales`, `statement_installments` | Cliente, ciclo, moneda, compras y cuotas | Estado al corte, base de pago único e intereses por obligación |
 | `payments`, `payment_allocations` | Cliente, fecha, importe recibido, liquidación confirmada y clave de reintento | Comprobante y desglose de mora, compensatorio y capital por obligación |
 
