@@ -45,7 +45,7 @@ function Statements({ account }: { account: Account }) {
           <thead><tr><th>Compra</th><th>Fecha</th><th>Modalidad</th><th>Capital</th><th>Compensatorio</th></tr></thead>
           <tbody>{statement.purchases.map(row => <tr key={row.id}><td>#{row.id} {row.items}</td>
             <td>{local(row.sold_at, account.timezone)}</td><td>{modeName(row.mode)}</td><td>{row.capital}</td>
-            <td>{row.mode === 'single' ? row.single_interest : row.grace_interest + ' capitalizado'}</td></tr>)}</tbody>
+            <td>{row.mode === 'single' ? row.single_interest : row.mode === 'monthly' ? row.grace_interest + ' capitalizado' : '—'}</td></tr>)}</tbody>
         </table></div>}
         {!!statement.installments.length && <div className="table-wrap"><table>
           <thead><tr><th>Venta</th><th>Cuota</th><th>Capital</th><th>Compensatorio</th><th>Pago</th><th>Estado</th></tr></thead>

@@ -1,5 +1,13 @@
 # Evidencia técnica y guion de demostración
 
+## Versión para la sustentación
+
+En **Ventas al crédito**, elige un cliente y un plazo en meses comerciales. La frecuencia es de 15 días y un mes genera dos cuotas. **Previsualizar** muestra el cronograma y valida el crédito disponible. Al confirmar, se guardan la tasa efectiva del periodo y los vencimientos pactados. Los flujos mensual y de pago único de las secciones históricas se conservan como evidencia de etapas anteriores.
+
+Las tasas operativas se redondean como porcentajes a siete decimales con `ROUND_HALF_UP` antes de usarse. El factor de anualidad, la cuota, el interés y los saldos de trabajo también se redondean a siete decimales. La tabla muestra importes cobrables en céntimos y la última cuota cancela el saldo. En la captura semestral anterior, las cuotas del tramo al 8 % eran S/ 251 372,54. Al aplicar la nueva regla, las tres primeras de ese tramo son S/ 251 372,55 y la última, S/ 251 372,51.
+
+Al iniciar, `seed-showcase` archiva la tienda sintética anterior y crea la versión quincenal en una sola transacción. El botón **Entrar a la tienda demo** abre la nueva muestra. Se conservan los registros de otras tiendas y los reportes históricos.
+
 ## Diseño de datos
 
 | Entidad PostgreSQL | Datos de entrada o relación | Datos de salida o control |
@@ -39,7 +47,7 @@ erDiagram
 4. Tras el instante inclusivo de corte, emitir una vez el estado para cada cliente, moneda y vencimiento con movimientos. Reutilizar ese estado si se repite el proceso. Para el cobro, sumar la mora redondeada de cada obligación vencida. La obligación de pago único es el agregado impago del estado, y la de la modalidad mensual es cada cuota. La base comprende capital e interés programado.
 5. Bajo bloqueo del cliente, buscar primero la clave de reintento y, si es nueva, volver a liquidar. Exigir el monto completo y guardar los importes imputados en el orden mora, compensatorio y capital. Reducir el saldo únicamente por el capital aplicado y confirmar toda la operación en una transacción. Si falla una escritura, revertir la operación.
 
-## Demostración SI642
+## Demostración SI642 de la versión anterior
 
 Usa fecha de corte 20 a las 18:00, pago pactado el 26 y zona `America/Lima`. Para distinguir historiales, usa un cliente ficticio distinto por escenario.
 
@@ -65,6 +73,6 @@ Las convenciones corresponden al enunciado SI642, pp. 2–3 y Anexo A. Las prueb
 
 ## Simulador para la exposición
 
-En **Simulador**, pulsa **Cargar ejemplo de bodega**. El precio es S/ 400 y la inicial S/ 50, por lo que se financian S/ 350. La primera quincena tiene gracia total. En el cuarto periodo la TEA baja de 24 % a 20 % y la cuota se recalcula con el saldo y los periodos restantes. Ese periodo incluye tres días de demora a una TEA de mora de 30 %.
+En **Simulador**, pulsa **Cargar ejemplo de bodega**. Se financian los S/ 400 del precio. La primera quincena tiene gracia total, con cuota cero e interés capitalizado. En el cuarto periodo la TEA baja de 24 % a 20 % y la cuota se recalcula con el saldo y los periodos restantes. Puedes cambiar los tres días de demora de esa cuota y observar el resultado. **Atraso de 5 días** abre un caso con TEA moratoria de 60 % y tasa efectiva del atraso de 0,6549181 %. La última cuota siempre queda sin gracia.
 
-La conversión de tasas y el tratamiento de la gracia se contrastaron con *Matemática Financiera* de José M. Martín Senmache Sarmiento, 4.ª edición, pp. 72–73 y 257–259. Para la mora se siguió el apartado 6.3.10 del informe del Grupo 3. La prueba del ejemplo de clase usa 180 días por periodo y reproduce las ocho filas de la captura. La pantalla de bodega usa 15 días fijos.
+La conversión de tasas y el tratamiento de la gracia se contrastaron con *Matemática Financiera* de José M. Martín Senmache Sarmiento, 4.ª edición, pp. 72–73 y 257–259. Para la mora se siguió el apartado 6.3.10 del informe del Grupo 3. La prueba del ejemplo de clase usa 180 días para comparar con la captura. La pantalla de bodega usa 15 días fijos.

@@ -18,44 +18,44 @@ class SimulatorTests(unittest.TestCase):
                               Decimal("0"), periods, period_days=180)
         rows = result["rows"]
         self.assertEqual([row["rate_percent"] for row in rows], ["4.4030651"] * 4 + ["3.9230485"] * 4)
-        self.assertEqual([str(row["payment"]) for row in rows], ["0.00"] + ["254225.60"] * 3 + ["251372.54"] * 4)
+        # La captura usa precisión abierta. Con el factor de anualidad a siete
+        # decimales, el tramo de 8 % cambia un céntimo y la última cuota liquida el saldo.
+        self.assertEqual([str(row["payment"]) for row in rows],
+                         ["0.00"] + ["254225.60"] * 3 + ["251372.55"] * 3 + ["251372.51"])
         self.assertEqual([str(row["closing"]) for row in rows], [
             "1503404.14", "1315374.40", "1119065.59", "914113.18",
-            "698601.75", "474635.69", "241883.34", "0.00",
+            "698601.73", "474635.67", "241883.31", "0.00",
         ])
 
-    def test_initial_payment_and_optional_repricing(self):
+    def test_full_price_and_optional_repricing(self):
         case = {**loan("total", "normal", "normal", "normal"),
-                "principal": "400", "initial": "50", "rate_change": {"period": 3, "tea": "20"}}
+                "principal": "400", "rate_change": {"period": 3, "tea": "20"}}
         result = simulate(case)
-        self.assertEqual(result["principal"], Decimal("350.00"))
-        self.assertEqual(result["sale_total"], result["total"] + Decimal("50.00"))
-        self.assertEqual([row["tea"] for row in result["rows"]], ["25", "25", "20", "20"])
+        self.assertEqual(result["principal"], Decimal("400.00"))
+        self.assertEqual([row["tea"] for row in result["rows"]], ["25.0000000"] * 2 + ["20.0000000"] * 2)
         self.assertEqual(result["rows"][-1]["closing"], 0)
-        with self.assertRaisesRegex(ValueError, "inicial"):
-            simulate({**case, "initial": "400"})
+        with self.assertRaises(ValueError):
+            simulate({**case, "initial": "0"})
         with self.assertRaisesRegex(ValueError, "segunda"):
             simulate({**case, "rate_change": {"period": 1, "tea": "20"}})
 
     def test_grace_and_five_days_late(self):
-        case = loan("total", "partial", "normal", "normal")
-        case["periods"][0]["days"] = case["periods"][2]["days"] = 5
+        case = loan("total", "normal", "normal", "normal")
+        case["periods"][2]["days"] = 5
         result = simulate(case)
-        self.assertEqual(result["rate"], "0.009341")
+        self.assertEqual(result["rows"][0]["rate_percent"], "0.9341005")
         expected = [
             ("1000.00", "9.34", "0.00", "0.00", "1009.34", "0.00", "0.00"),
-            ("1009.34", "9.43", "9.43", "0.00", "1009.34", "0.00", "9.43"),
-            ("1009.34", "9.43", "511.75", "502.32", "507.02", "3.35", "515.10"),
-            ("507.02", "4.74", "511.75", "507.02", "0.00", "0.00", "511.75"),
+            ("1009.34", "9.43", "342.75", "333.32", "676.02", "0.00", "342.75"),
+            ("676.02", "6.31", "342.75", "336.44", "339.58", "2.24", "344.99"),
+            ("339.58", "3.17", "342.75", "339.58", "0.00", "0.00", "342.75"),
         ]
         for i, (row, values) in enumerate(zip(result["rows"], expected, strict=True)):
             self.assertEqual(row["day"], (i+1)*15)
-            self.assertEqual(row["late_rate"], "0.0065492" if i in (0, 2) else "0")
+            self.assertEqual(row["late_percent"], "0.6549181" if i == 2 else "0.0000000")
             for name, value in zip(("opening","interest","payment","capital","closing","penalty","total"), values):
                 self.assertEqual(row[name], Decimal(value), (i, name))
-        # La suma exacta (interés parcial + dos cuotas + mora) se redondea
-        # una sola vez. Sumar los importes ya mostrados daría 1036.28.
-        self.assertEqual(result["total"], Decimal("1036.29"))
+        self.assertEqual(result["total"], Decimal("1030.49"))
 
     def test_rate_input_precision(self):
         for field in ("tea", "late_tea"):
@@ -64,13 +64,12 @@ class SimulatorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "7 decimales"):
                 simulate({**case, field: "25.12345678"})
 
-    def test_interleaved_grace_and_full_precision(self):
-        result = simulate(loan("normal", "total", "partial", "normal"))
-        first, total, partial, last = result["rows"]
+    def test_interleaved_grace_and_seven_decimals(self):
+        result = simulate(loan("normal", "total", "normal", "normal"))
+        first, total, _, last = result["rows"]
         self.assertEqual(first["payment"], last["payment"])
         self.assertEqual(total["payment"], 0)
-        self.assertEqual(partial["interest"], partial["payment"])
-        self.assertEqual(partial["opening"], partial["closing"])
+        self.assertEqual(total["opening"] + total["interest"], total["closing"])
         self.assertEqual(last["closing"], 0)
         self.assertEqual(result["total"], result["principal"] + result["interest"])
 
@@ -89,3 +88,9 @@ class SimulatorTests(unittest.TestCase):
                      {**loan("normal","normal"), "capitalization_days":30}]:
             with self.assertRaises(ValueError):
                 simulate(case)
+        with self.assertRaisesRegex(ValueError, "última cuota"):
+            simulate(loan("normal", "total"))
+        with self.assertRaisesRegex(ValueError, "no admite días de demora"):
+            case = loan("total", "normal")
+            case["periods"][0]["days"] = 5
+            simulate(case)

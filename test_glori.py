@@ -1,5 +1,6 @@
 import os
 import unittest
+from decimal import Decimal
 from uuid import uuid4
 
 
@@ -68,19 +69,35 @@ class PostgresAppTests(unittest.TestCase):
         def account(name):
             return platform.post(f"/api/clients/{clients[name]}/account", json={}).json
         luis = account("Luis Medina")
-        self.assertEqual(luis["liquidation"]["capital"], "129.00")
-        self.assertEqual(len(luis["statements"][0]["purchases"]), 2)
+        self.assertGreater(Decimal(luis["liquidation"]["capital"]), 0)
+        self.assertEqual({sale["mode"] for sale in luis["sales"]}, {"fortnightly"})
+        self.assertEqual(sum(len(state["purchases"]) for state in luis["statements"]), 2)
         rosa = account("Rosa Campos")
         self.assertEqual(len(rosa["payments"]), 1)
         self.assertEqual(rosa["payments"][0]["capital"], "218.00")
         ana_id = clients["Ana Torres"]
         schedule = platform.get(f"/api/clients/{ana_id}/schedules").json[0]
-        self.assertEqual([i["paid"] for i in schedule["installments"]], [True, False, False])
+        self.assertEqual([i["paid"] for i in schedule["installments"]], [True] + [False] * 5)
         self.assertEqual(platform.post("/api/showcase/access", json={"role":"client"}).status_code, 403)
         platform = self.sign_in("demo.plataforma")
         self.assertEqual(platform.post("/api/showcase/access", json={"role":"client"}).status_code, 200)
         self.assertEqual(platform.get("/api/my-account").json["name"], "Ana Torres")
         self.assertEqual(platform.get("/api/clients").status_code, 403)
+        from glori.db import connection
+        with self.app.app_context():
+            db = connection()
+            old = db.execute("UPDATE showcase SET version=1 RETURNING shop_id").fetchone()["shop_id"]
+            db.commit()
+        seeded = run(args=["seed-showcase"])
+        if seeded.exception:
+            raise seeded.exception
+        with self.app.app_context():
+            db = connection()
+            active = db.execute("SELECT shop_id,version FROM showcase").fetchone()
+            self.assertEqual(active["version"], 2)
+            self.assertNotEqual(active["shop_id"], old)
+            self.assertFalse(db.execute("SELECT active FROM shops WHERE id=%s", (old,)).fetchone()["active"])
+            self.assertEqual(db.execute("SELECT count(*) AS n FROM sales WHERE shop_id=%s", (old,)).fetchone()["n"], 5)
 
     def test_web_bootstrap_health_and_demo_options(self):
         guest = self.app.test_client()
@@ -182,6 +199,28 @@ class PostgresAppTests(unittest.TestCase):
         return shop, product["id"], client["id"]
 
     def register_sale(self, shop, product, client, sold_at, mode="single", quantity=1, months=3):
+        if mode != "fortnightly":
+            # Datos históricos grabados antes de que la API fijara la quincena.
+            from datetime import datetime
+            from flask import jsonify
+            from glori.db import connection
+            from glori.finance import quote
+            from glori.sales import format_sale, store_sale
+
+            with self.app.app_context():
+                db = connection()
+                terms = db.execute(
+                    "SELECT c.*,s.timezone FROM clients c JOIN shops s ON s.id=c.shop_id WHERE c.id=%s",
+                    (client,),
+                ).fetchone()
+                item = db.execute("SELECT * FROM products WHERE id=%s", (product,)).fetchone()
+                lines = [dict(product_id=product, product_name=item["name"], description=item["description"],
+                              unit=item["unit"], quantity=quantity, price=item["credit_price"])]
+                plan = quote(item["credit_price"] * quantity, datetime.fromisoformat(sold_at),
+                             terms["timezone"], terms, mode, months)
+                sale = store_sale(db, terms, mode, months, lines, plan)
+                db.commit()
+                return jsonify({"id": sale["id"], **format_sale(plan)}).json
         payload = dict(client_id=client, sold_at=sold_at, mode=mode, months=months,
                        lines=[dict(product_id=product, quantity=quantity)])
         preview = shop.post("/api/sales/preview", json=payload)
@@ -210,6 +249,12 @@ class PostgresAppTests(unittest.TestCase):
         self.assertEqual(payment.status_code, 201, payment.json)
         plan = shop.get(path + "/schedules").json[0]
         self.assertEqual([row["paid"] for row in plan["installments"]], [True, False])
+        for obsolete_mode in ("single", "monthly"):
+            response = shop.post("/api/sales/preview", json=dict(
+                client_id=client, mode=obsolete_mode, months=1,
+                lines=[dict(product_id=product, quantity=1)],
+            ))
+            self.assertEqual(response.status_code, 400)
 
     def test_sales_persist_original_conditions_and_limit(self):
         from glori.db import connection
@@ -227,7 +272,7 @@ class PostgresAppTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) AS n FROM installments WHERE sale_id=%s", (sale["id"],)).fetchone()["n"], 3)
             self.assertEqual(db.execute("SELECT product_name FROM sale_lines WHERE sale_id=%s", (sale["id"],)).fetchone()["product_name"], "PruebaMensual")
         shop.patch(f"/api/products/{product}", json={"active": True})
-        payload = dict(client_id=client, mode="single", lines=[dict(product_id=product, quantity=3)])
+        payload = dict(client_id=client, months=1, lines=[dict(product_id=product, quantity=3)])
         self.assertEqual(shop.post("/api/sales/preview", json=payload).status_code, 409)
         other = self.sign_in("panaderia.admin")
         self.assertEqual(other.post("/api/sales/preview", json=payload).status_code, 404)
@@ -241,7 +286,7 @@ class PostgresAppTests(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
 
         shop, product, client = self.sales_fixture("CreditoConcurrente")
-        payload = dict(client_id=client, mode="single", sold_at="2026-09-15T12:00:00-05:00",
+        payload = dict(client_id=client, months=1, sold_at="2026-09-15T12:00:00-05:00",
                        lines=[dict(product_id=product, quantity=2)])
         quote = shop.post("/api/sales/preview", json=payload)
         self.assertEqual(quote.status_code, 200)

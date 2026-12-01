@@ -5,21 +5,20 @@ import type { Client, Product } from './catalog'
 import { ScheduleData } from './schedule-data'
 
 type Line = { product_id: number; quantity: number }
-type SaleInput = { client_id: number; mode: string; months: number; lines: Line[]; sold_at?: string }
+type SaleInput = { client_id: number; months: number; lines: Line[]; sold_at?: string }
 type Installment = { sequence: number; due: string; opening: string; interest: string; capital: string; amount: string; closing: string; paid?: boolean }
 type Quote = {
-  id?: number; mode: string; capital: string; reference_due: string; currency: string
-  financed_principal: string; grace_days: number; grace_interest: string; single_interest: string
-  interest_days: number; credit_available: string; expected?: unknown; installments: Installment[]
+  id?: number; capital: string; reference_due: string; currency: string
+  tea: string; period_rate: string; period_days: number; credit_available: string; expected?: unknown; installments: Installment[]
 }
 
-function ScheduleTable({ installments, rates }: { installments: Installment[]; rates?: {tea: string; period_rate: string; period_days: number} }) {
+function ScheduleTable({ installments, rates, showPayment = false }: { installments: Installment[]; rates: {tea: string; period_rate: string; period_days: number}; showPayment?: boolean }) {
   return <div className="table-wrap"><table>
-    <thead><tr><th>Periodo</th><th>Vencimiento</th>{rates && <><th>TEA</th><th>{rates.period_days === 15 ? 'TEP (15 días)' : 'TEM (30 días)'}</th><th>Plazo de gracia</th></>}<th>Saldo inicial</th><th>Interés</th><th>Amortización</th><th>Cuota</th><th>Saldo final</th>{rates && <th>Estado</th>}</tr></thead>
+    <thead><tr><th>Periodo</th><th>Vencimiento</th><th>TEA</th><th>{rates.period_days === 15 ? 'TEP (15 días)' : 'TEM (30 días)'}</th><th>Plazo de gracia</th><th>Saldo inicial</th><th>Interés</th><th>Amortización</th><th>Cuota</th><th>Saldo final</th>{showPayment && <th>Estado</th>}</tr></thead>
     <tbody>{installments.map(row => <tr key={row.sequence}><td>{row.sequence}</td><td>{row.due}</td>
-      {rates && <><td>{rates.tea} %</td><td>{rates.period_rate} %</td><td>Sin gracia</td></>}
+      <td>{rates.tea} %</td><td>{rates.period_rate} %</td><td>Sin gracia</td>
       <td>{row.opening}</td><td>{row.interest}</td><td>{row.capital}</td><td>{row.amount}</td><td>{row.closing}</td>
-      {rates && <td>{row.amount === '0.00' ? 'Sin obligación' : row.paid ? 'Pagada' : 'Pendiente'}</td>}
+      {showPayment && <td>{row.amount === '0.00' ? 'Sin obligación' : row.paid ? 'Pagada' : 'Pendiente'}</td>}
     </tr>)}</tbody>
   </table></div>
 }
@@ -27,7 +26,6 @@ function ScheduleTable({ installments, rates }: { installments: Installment[]; r
 export function NewSale({ demo }: { demo: boolean }) {
   const [clients, setClients] = useState<Client[]>([])
   const [products, setProducts] = useState<Product[]>([])
-  const [mode, setMode] = useState('single')
   const [lines, setLines] = useState<Line[]>([{ product_id: 0, quantity: 1 }])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -39,14 +37,14 @@ export function NewSale({ demo }: { demo: boolean }) {
       setProducts(p.filter(row => row.active))
     }).catch(failure => setError(failure.message))
   }, [])
-  const allowed = products.filter(product => mode === 'single' ? product.single_allowed : product.monthly_allowed)
+  const allowed = products.filter(product => product.monthly_allowed)
   const changeLine = (index: number, changes: Partial<Line>) => setLines(rows =>
     rows.map((row, i) => i === index ? { ...row, ...changes } : row))
 
   async function requestPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const values = formValues(event.currentTarget)
-    const payload = { client_id: Number(values.client_id), mode, months: Number(values.months), lines,
+    const payload = { client_id: Number(values.client_id), months: Number(values.months), lines,
       ...(values.sold_at ? { sold_at: String(values.sold_at) } : {}) }
     setBusy(true)
     setError('')
@@ -73,14 +71,8 @@ export function NewSale({ demo }: { demo: boolean }) {
       <div className="fields">
         <label>Cliente<select name="client_id" required><option value="">Selecciona un cliente</option>
           {clients.map(client => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
-        <label>Modalidad<select value={mode} onChange={event => {
-          setMode(event.target.value)
-          setLines([{ product_id: 0, quantity: 1 }])
-        }}><option value="single">Pago único por ciclo</option><option value="fortnightly">Cuotas cada 15 días</option><option value="monthly">Francés mensual</option></select></label>
-        {mode === 'monthly' && <label>Cuotas mensuales<input type="number" name="months" min={1} defaultValue={3} required />
-          <small>El plazo debe respetar el máximo del cliente.</small></label>}
-        {mode === 'fortnightly' && <label>Plazo total en meses<input type="number" name="months" min={1} defaultValue={1} required />
-          <small>Dos cuotas por mes comercial. La primera vence 15 días después de la venta.</small></label>}
+        <label>Plazo total en meses<input type="number" name="months" min={1} defaultValue={1} required aria-describedby="sale-period" />
+          <small id="sale-period">Frecuencia fija de 15 días. El primer vencimiento se cuenta desde la venta.</small></label>
         {demo && <label>Fecha y hora de compra para demo<input name="sold_at" placeholder="2026-09-15T12:00:00-05:00" />
           <small>Formato ISO con desplazamiento horario. En blanco se toma la hora actual.</small></label>}
       </div>
@@ -105,14 +97,10 @@ export function NewSale({ demo }: { demo: boolean }) {
       <h2>{preview.id ? 'Venta registrada #' + preview.id : 'Detalle del financiamiento'}</h2>
       <div className="fields"><p>Capital · {preview.currency} {preview.capital}</p>
         <p>Crédito disponible · {preview.currency} {preview.credit_available}</p>
-        <p>{preview.mode === 'monthly' ? 'Fin de gracia' : 'Primer vencimiento'} · {preview.reference_due}</p>
-        {preview.mode === 'monthly' ? <>
-          <p>Gracia inicial · {preview.grace_days} días</p><p>Interés capitalizado · {preview.grace_interest}</p>
-          <p>Capital después de la gracia · {preview.financed_principal}</p>
-        </> : preview.mode === 'fortnightly' ? <p>Frecuencia · Cada 15 días · {preview.installments.length} cuotas</p>
-          : <p>Interés compensatorio · {preview.single_interest} ({preview.interest_days} días)</p>}
+        <p>Primer vencimiento · {preview.reference_due}</p>
+        <p>Frecuencia · Cada 15 días · {preview.installments.length} cuotas</p>
       </div>
-      {!!preview.installments.length && <ScheduleTable installments={preview.installments} />}
+      <ScheduleTable installments={preview.installments} rates={preview} />
       {!preview.id && <div><button onClick={() => void confirm()} disabled={busy}>Confirmar venta</button></div>}
     </section>}
   </>
@@ -158,7 +146,6 @@ export function Schedules({ openSimulator }: { openSimulator: () => void }) {
       <h2>Venta #{row.id}</h2>
       <ScheduleData entries={[
         ['Precio de venta', row.currency + ' ' + row.capital],
-        ['Cuota inicial', row.currency + ' 0.00 (0 %)'],
         ['Préstamo', row.currency + ' ' + row.capital],
         ['Frecuencia', row.period_days === 15 ? 'Cada 15 días' : 'Mensual (mes comercial de 30 días)'],
         ['Plazo total', row.months + (row.months === 1 ? ' mes' : ' meses')],
@@ -167,7 +154,7 @@ export function Schedules({ openSimulator }: { openSimulator: () => void }) {
         ['Saldo tras la gracia', row.currency + ' ' + row.financed_principal],
         ['Capital pendiente', row.currency + ' ' + row.principal_pending],
       ]} />
-      <ScheduleTable installments={row.installments} rates={row} />
+      <ScheduleTable installments={row.installments} rates={row} showPayment />
     </section>)}
   </>
 }

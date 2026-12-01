@@ -68,7 +68,7 @@ export function Catalog({ mode }: { mode: 'products' | 'clients' }) {
       if (products) {
         const file = values.image
         payload.image = file instanceof File && file.size ? await encodeImage(file) : (current as Product)?.image
-        payload.single_allowed = values.single_allowed === 'on'
+        payload.single_allowed = (current as Product | null)?.single_allowed ?? false
         payload.monthly_allowed = values.monthly_allowed === 'on'
       } else {
         for (const key of ['max_months', 'cutoff_day', 'payment_day']) payload[key] = Number(values[key])
@@ -118,8 +118,7 @@ export function Catalog({ mode }: { mode: 'products' | 'clients' }) {
           <Field title="Moneda de los precios" name="currency" value={product?.currency ?? 'PEN'} hint="Debe coincidir con la moneda del crédito." />
           <Field title="Precio contado" name="cash_price" value={product?.cash_price} type="number" min={0} step="0.01" />
           <Field title="Precio crédito" name="credit_price" value={product?.credit_price} type="number" min={.01} step="0.01" />
-          <label className="check"><input type="checkbox" name="single_allowed" defaultChecked={product?.single_allowed ?? true} />Pago único</label>
-          <label className="check"><input type="checkbox" name="monthly_allowed" defaultChecked={product?.monthly_allowed ?? true} />Crédito en cuotas</label>
+          <label className="check"><input type="checkbox" name="monthly_allowed" defaultChecked={product?.monthly_allowed ?? true} />Disponible para ventas a crédito cada 15 días</label>
         </> : <>
           <Field title="Documento" name="document" value={client?.document} optional />
           <Field title="Teléfono" name="phone" type="tel" value={client?.phone} optional />

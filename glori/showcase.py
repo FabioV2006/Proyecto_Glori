@@ -16,8 +16,14 @@ from .sales import store_sale
 def populate(db, today):
     with db.transaction():
         db.execute("SELECT pg_advisory_xact_lock(642202626)")
-        if db.execute("SELECT 1 FROM showcase").fetchone():
-            return
+        previous = db.execute("SELECT shop_id,version FROM showcase").fetchone()
+        if previous:
+            if previous["version"] == 2:
+                return
+            db.execute(
+                "UPDATE shops SET active=false,name=name || ' (archivada)' WHERE id=%s", (previous["shop_id"],)
+            )
+            db.execute("DELETE FROM showcase WHERE shop_id=%s", (previous["shop_id"],))
         zone = ZoneInfo("America/Lima")
         shop = insert(db, "shops", dict(name="Bodega Santa Rosa · Demostración", timezone=zone.key))
         namespace = token_hex(6)
@@ -57,23 +63,23 @@ def populate(db, today):
         def at(offset, day, hour=12):
             return datetime.combine(month_day(today.date(), offset, day), time(hour), zone)
 
-        def sale(client, when, mode, months, basket):
+        def sale(client, when, months, basket):
             lines = [dict(product_id=p["id"], product_name=p["name"], description=p["description"],
                           unit=p["unit"], quantity=n, price=p["credit_price"]) for p,n in basket]
             principal = sum(line["price"] * line["quantity"] for line in lines)
-            plan = quote(principal, when, zone.key, client, mode, months)
-            store_sale(db, client, mode, months, lines, plan)
+            plan = quote(principal, when, zone.key, client, "fortnightly", months)
+            store_sale(db, client, "fortnightly", months, lines, plan)
 
         rice, milk, eggs, coffee, basket = products
-        sale(ana, at(-2, 15), "monthly", 3, [(basket, 3)])
-        sale(luis, at(-1, 15), "single", 0, [(rice, 2), (milk, 1)])
-        sale(luis, at(-1, 20, 18), "single", 0, [(eggs, 1), (coffee, 2)])
-        sale(rosa, at(-1, 12), "single", 0, [(basket, 2), (coffee, 1)])
-        sale(rosa, today - timedelta(minutes=1), "monthly", 3, [(milk, 2), (rice, 1)])
+        sale(ana, at(-1, 10), 3, [(basket, 3)])
+        sale(luis, at(-1, 1), 1, [(rice, 2), (milk, 1)])
+        sale(luis, at(-1, 2), 1, [(eggs, 1), (coffee, 2)])
+        sale(rosa, at(-2, 15), 1, [(basket, 2), (coffee, 1)])
+        sale(rosa, today - timedelta(minutes=1), 3, [(milk, 2), (rice, 1)])
         for client, when in [(ana, at(-1, 26)), (rosa, at(-1, 29))]:
             generate(db, client, when)
             due = liquidate(db, client, when)
             store_payment(db, client, "presentacion-inicial", when, due)
         for client in clients:
             generate(db, client, today)
-        insert(db, "showcase", dict(shop_id=shop["id"], merchant_id=merchant["id"], customer_id=ana["user_id"]))
+        insert(db, "showcase", dict(shop_id=shop["id"], merchant_id=merchant["id"], customer_id=ana["user_id"], version=2))

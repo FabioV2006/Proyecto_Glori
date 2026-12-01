@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import DecimalException
 
 from flask import Blueprint, abort, current_app, g, jsonify
 from psycopg.types.json import Jsonb
@@ -6,8 +7,7 @@ from psycopg.types.json import Jsonb
 from . import access, data
 from .catalog import insert, integer
 from .db import connection
-from .finance import factor, quote
-from .simulator import rate_text
+from .finance import PERIOD_DAYS, period_percent, quote, rate_text
 
 bp = Blueprint("sales", __name__, url_prefix="/api")
 
@@ -59,10 +59,10 @@ def prepare(db, payload, *, lock):
     client = client_for_shop(db, integer(payload, "client_id", 1, 2**53-1), lock=lock)
     if not client["active"]:
         abort(409, "El cliente está inactivo.")
-    mode = payload.get("mode")
-    if mode not in ("single", "monthly", "fortnightly"):
-        abort(400, "Selecciona una modalidad de crédito.")
-    months = integer(payload, "months", 1, client["max_months"]) if mode != "single" else 0
+    mode = payload.get("mode", "fortnightly")
+    if mode != "fortnightly":
+        abort(400, "Las ventas nuevas se financian únicamente con cuotas cada 15 días.")
+    months = integer(payload, "months", 1, client["max_months"])
     sold_at = instant(payload.get("sold_at"))
     requested_lines = payload.get("lines")
     if not isinstance(requested_lines, list) or not 1 <= len(requested_lines) <= 100:
@@ -83,9 +83,8 @@ def prepare(db, payload, *, lock):
         abort(409, "Hay ítems inactivos o ajenos al catálogo de la tienda.")
     lines = []
     for item in products:
-        allowed = "single_allowed" if mode == "single" else "monthly_allowed"
-        if not item[allowed]:
-            abort(409, f"{item['name']} no admite esa modalidad.")
+        if not item["monthly_allowed"]:
+            abort(409, f"{item['name']} no admite el crédito en cuotas.")
         if item["currency"] != client["currency"]:
             abort(409, f"{item['name']} está cotizado en otra moneda.")
         lines.append(dict(
@@ -95,26 +94,17 @@ def prepare(db, payload, *, lock):
     principal = sum(row["price"] * row["quantity"] for row in lines)
     credit = available(db, client)
     if principal > credit:
-        abort(409, "La venta supera el crédito disponible.")
-    plan = quote(principal, sold_at, client["timezone"], client, mode, months)
-    if plan["financed_principal"] > credit:
-        abort(409, "El capital con la gracia acumulada supera el crédito disponible.")
+        abort(409, f"La venta de {client['currency']} {principal:.2f} supera el crédito disponible de {client['currency']} {credit:.2f}.")
+    try:
+        plan = quote(principal, sold_at, client["timezone"], client, mode, months)
+    except (DecimalException, ValueError):
+        abort(400, "No se pudo calcular el cronograma. Revisa el plazo y la tasa del cliente.")
     scope = (client["shop_id"], client["id"], plan["cutoff_at"])
     if db.execute(
         """SELECT 1 FROM statements WHERE shop_id=%s AND client_id=%s AND cutoff_at=%s
            AND due=%s AND currency=%s""", (*scope, plan["reference_due"], client["currency"]),
     ).fetchone():
         abort(409, "Ya se emitió el estado de cuenta de ese ciclo.")
-    if mode == "single":
-        existing = db.execute(
-            """SELECT terms->'moratory' AS moratory,reference_due,currency FROM sales
-               WHERE shop_id=%s AND client_id=%s AND cutoff_at=%s AND mode='single' LIMIT 1""", scope,
-        ).fetchone()
-        if existing and (
-            existing["moratory"] != client["moratory"] or existing["reference_due"] != plan["reference_due"]
-            or existing["currency"] != client["currency"]
-        ):
-            abort(409, "El ciclo ya tiene compras con otro vencimiento, moneda o tasa moratoria.")
     return client, mode, months, lines, plan, credit
 
 
@@ -137,7 +127,8 @@ def preview():
     client, mode, _, lines, plan, credit = prepare(connection(), data(), lock=False)
     return jsonify({
         **format_sale(plan), "lines": lines, "credit_available": credit, "currency": client["currency"],
-        "mode": mode, "expected": quote_key(plan, client, mode, lines),
+        "mode": mode, **rate_details(client["compensatory"], PERIOD_DAYS),
+        "expected": quote_key(plan, client, mode, lines),
     })
 
 
@@ -154,6 +145,7 @@ def confirm():
     return jsonify({
         **format_sale(plan), "id": sale["id"], "mode": mode, "lines": lines,
         "currency": client["currency"], "credit_available": credit - plan["financed_principal"],
+        **rate_details(client["compensatory"], PERIOD_DAYS),
     }), 201
 
 
@@ -162,6 +154,8 @@ def store_sale(db, client, mode, months, lines, plan):
         "cutoff_day", "payment_day", "compensatory", "moratory", "timezone", "max_months",
     )}
     terms["cutoff_time"] = client["cutoff_time"].isoformat()
+    if mode == "fortnightly":
+        terms.update(calculation_version=2, **rate_details(client["compensatory"], PERIOD_DAYS))
     shop_id = client["shop_id"]
     sale = insert(db, "sales", {
         **{key: value for key, value in plan.items() if key != "installments"},
@@ -176,6 +170,11 @@ def store_sale(db, client, mode, months, lines, plan):
     return sale
 
 
+def rate_details(rate, days):
+    return dict(tea=rate_text(period_percent(rate, 360)), period_days=days,
+                period_rate=rate_text(period_percent(rate, days)))
+
+
 @bp.get("/clients/<int:client_id>/schedules")
 @access("shop")
 def schedules(client_id):
@@ -188,10 +187,11 @@ def schedules(client_id):
            ORDER BY sold_at DESC,id DESC""", (client["shop_id"], client_id),
     ).fetchall()
     for sale in rows:
-        rate = sale.pop("terms")["compensatory"]
-        sale["tea"] = rate_text((factor(rate, 360) - 1) * 100)
-        sale["period_days"] = 15 if sale["mode"] == "fortnightly" else 30
-        sale["period_rate"] = rate_text((factor(rate, sale["period_days"]) - 1) * 100)
+        terms = sale.pop("terms")
+        days = PERIOD_DAYS if sale["mode"] == "fortnightly" else 30
+        sale.update(rate_details(terms["compensatory"], days))
+        if terms.get("calculation_version") == 2:
+            sale.update({field: terms[field] for field in ("tea", "period_rate")})
         sale["installments"] = db.execute(
             """SELECT i.sequence,i.due,i.opening,i.interest,i.capital,i.amount,i.closing,
                       pa.payment_id IS NOT NULL AS paid

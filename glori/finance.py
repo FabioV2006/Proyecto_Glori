@@ -6,10 +6,55 @@ from decimal import Context, Decimal, ROUND_HALF_UP, localcontext
 from zoneinfo import ZoneInfo
 
 ZERO = Decimal("0.00")
+PERIOD_DAYS = 15
 
 
 def money(amount):
     return amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def round7(value):
+    with localcontext() as context:
+        context.prec = max(context.prec, value.adjusted() + 10)
+        return value.quantize(Decimal("0.0000001"), rounding=ROUND_HALF_UP)
+
+
+def rate_text(rate):
+    return format(round7(rate), "f")
+
+
+def period_percent(rate, days):
+    """La tasa operativa se redondea como porcentaje, igual que en la tabla."""
+    with localcontext(Context(prec=55)):
+        return round7((factor(rate, days) - 1) * 100)
+
+
+def french_payment(balance, rate_percent, grace_flags):
+    growth = 1 + rate_percent / 100
+    weight = Decimal(0)
+    for grace in reversed(grace_flags):
+        weight = round7((weight + int(not grace)) / growth)
+    return round7(balance / weight)
+
+
+def installment_amounts(balance, rate_percent, fixed, *, grace, last):
+    interest_due = round7(balance * rate_percent / 100)
+    if grace:
+        return interest_due, ZERO, ZERO, round7(balance + interest_due)
+    payment = round7(balance + interest_due) if last else min(fixed, round7(balance + interest_due))
+    if payment < interest_due:
+        raise ValueError("La cuota calculada no cubre el interés de ese periodo. Revisa el plazo y la gracia.")
+    capital = round7(payment - interest_due)
+    return interest_due, payment, capital, round7(balance - capital)
+
+
+def billed_amounts(opening, closing, payment, *, grace):
+    """Convierte el cálculo en céntimos conciliables para cobrar la cuota."""
+    if grace:
+        return money(closing) - money(opening), ZERO, ZERO
+    capital = money(opening) - money(closing)
+    amount = max(money(payment), capital)
+    return amount - capital, amount, capital
 
 
 def factor(rate, days):
@@ -25,7 +70,7 @@ def factor(rate, days):
 
 def interest(amount, rate, days):
     with localcontext(Context(prec=55)):
-        return money(amount * (factor(rate, days) - 1))
+        return money(round7(amount * period_percent(rate, days) / 100))
 
 
 def month_day(origin, offset, day):
@@ -66,16 +111,28 @@ def quote(principal, sold_at, zone, terms, mode, months):
     monthly = mode == "monthly"
     fortnightly = mode == "fortnightly"
     if fortnightly:
-        anchor = local_date + timedelta(days=15)
+        anchor = local_date + timedelta(days=PERIOD_DAYS)
         cutoff_at = due_cutoff(anchor, zone)
-        days = 15
+        days = PERIOD_DAYS
     grace = interest(principal, rate, days) if monthly else ZERO
     financed = principal + grace
     single_interest = interest(principal, rate, days) if mode == "single" else ZERO
-    if monthly or fortnightly:
+    if fortnightly:
         with localcontext(Context(prec=55)):
-            periods = months * 2 if fortnightly else months
-            period_factor = factor(rate, 15 if fortnightly else 30)
+            periods = months * 2
+            effective = period_percent(rate, PERIOD_DAYS)
+            fixed = french_payment(financed, effective, [False] * periods)
+            balance = financed
+            for n in range(1, periods + 1):
+                _, payment, _, closing = installment_amounts(balance, effective, fixed, grace=False, last=n == periods)
+                posted_interest, posted_payment, posted_capital = billed_amounts(balance, closing, payment, grace=False)
+                rows.append(dict(sequence=n, due=anchor + timedelta(days=PERIOD_DAYS*(n-1)), opening=money(balance),
+                                 interest=posted_interest, capital=posted_capital, amount=posted_payment, closing=money(closing)))
+                balance = closing
+    elif monthly:
+        with localcontext(Context(prec=55)):
+            periods = months
+            period_factor = factor(rate, 30)
             effective = period_factor - 1
             fixed = money(financed / sum(period_factor ** -n for n in range(1, periods + 1)))
             balance = financed
@@ -85,8 +142,7 @@ def quote(principal, sold_at, zone, terms, mode, months):
                 payment = payoff if n == periods else min(fixed, payoff)
                 capital = payment - row_interest
                 rows.append(dict(
-                    sequence=n, due=(anchor + timedelta(days=15*(n-1)) if fortnightly else
-                                     month_day(anchor, n, terms["payment_day"])), opening=balance,
+                    sequence=n, due=month_day(anchor, n, terms["payment_day"]), opening=balance,
                     interest=row_interest, capital=capital, amount=payment, closing=balance-capital,
                 ))
                 balance -= capital

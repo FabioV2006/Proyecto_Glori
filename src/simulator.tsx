@@ -5,18 +5,18 @@ import { ScheduleData } from './schedule-data'
 type Period = { grace: string; days: string }
 type Row = { period: number; day: number; opening: string; interest: string; payment: string; capital: string;
   closing: string; tea: string; rate_percent: string; late_percent: string; penalty: string; total: string }
-type Result = { principal: string; price: string; initial: string; initial_percent: string; months: number;
-  period_days: number; late_tea: string; sale_total: string; interest: string; penalty: string; rows: Row[] }
+type Result = { principal: string; price: string; months: number;
+  period_days: number; late_tea: string; total: string; interest: string; penalty: string; rows: Row[] }
 const standard = { grace: 'normal', days: '0' }
 const cashFields = ['opening', 'interest', 'payment', 'capital', 'closing'] as const
-type Example = { price: string; initial: string; tea: string; lateTea: string; months: string;
+type Example = { price: string; tea: string; lateTea: string; months: string;
   change: { period: string; tea: string } | null; edits: Record<number, Period> }
 const examples = {
-  bodega: { price: '400', initial: '50', tea: '24', lateTea: '30', months: '3',
+  bodega: { price: '400', tea: '24', lateTea: '30', months: '3',
     change: { period: '4', tea: '20' }, edits: {0: {grace: 'total', days: '0'}, 3: {grace: 'normal', days: '3'}} },
-  parcial: { price: '500', initial: '150', tea: '25', lateTea: '60', months: '2',
-    change: null, edits: {0: {grace: 'partial', days: '0'}, 1: {grace: 'normal', days: '5'}} },
-  puntual: { price: '240', initial: '40', tea: '18', lateTea: '30', months: '1',
+  atraso: { price: '500', tea: '25', lateTea: '60', months: '2',
+    change: null, edits: {1: {grace: 'normal', days: '5'}} },
+  puntual: { price: '240', tea: '18', lateTea: '30', months: '1',
     change: null, edits: {} },
 } satisfies Record<string, Example>
 
@@ -28,7 +28,7 @@ function Summary({ result }: { result: Result }) {
   const largest = Math.max(...rows.map(row => Number(row.payment)), 0.01)
   return <section className="stack"><h2>Resumen del préstamo</h2>
     <div className="fields">{[['Monto financiado', result.principal], ['Total de intereses', result.interest],
-      ['Total de mora', result.penalty], ['Total con inicial y mora', result.sale_total]].map(([label, value]) =>
+      ['Total de mora', result.penalty], ['Total con mora', result.total]].map(([label, value]) =>
       <div className="panel metric" key={label}><p>{label}</p><strong>S/ {value}</strong></div>)}
       <div className="panel metric"><p>Tasa de 15 días{rows[0].tea !== rows.at(-1)?.tea && ' inicial'}</p>
         <strong>{rows[0].rate_percent} %</strong></div></div>
@@ -51,7 +51,6 @@ function Summary({ result }: { result: Result }) {
 
 export function Simulator() {
   const [principal, setPrincipal] = useState('1000')
-  const [initial, setInitial] = useState('0')
   const [tea, setTea] = useState('25')
   const [changeEnabled, setChangeEnabled] = useState(false)
   const [newTea, setNewTea] = useState('20')
@@ -61,7 +60,11 @@ export function Simulator() {
   const [edits, setEdits] = useState<Record<number, Period>>({})
   const [answer, setAnswer] = useState<{ key: string; result?: Result; error?: string }>()
   const validMonths = /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120
-  const periods = Array.from({ length: validMonths ? Number(months)*2 : 0 }, (_, i) => edits[i] ?? standard)
+  const count = validMonths ? Number(months) * 2 : 0
+  const periods = Array.from({ length: count }, (_, i) => {
+    const period = edits[i] ?? standard
+    return i === count - 1 && period.grace === 'total' ? standard : period
+  })
   let error = ''
   const rateInputs = [['La TEA', tea, 7], ['La TEA de mora', lateTea, 7]] as const
   for (const [label, value, decimals] of [...rateInputs, ['El precio', principal, 2],
@@ -72,7 +75,6 @@ export function Simulator() {
     }
   }
   if (!error && !validMonths) error = 'El plazo debe ser un entero de 1 a 120 meses.'
-  if (!error && !/^\d{1,16}(\.\d{1,2})?$/.test(initial)) error = 'Ingresa una inicial de cero o más, con hasta dos decimales.'
   if (!error && changeEnabled && (!/^\d+$/.test(changePeriod) || Number(changePeriod) < 2 || Number(changePeriod) > periods.length)) {
     error = 'El cambio de TEA debe empezar entre la segunda y la última cuota.'
   }
@@ -80,7 +82,7 @@ export function Simulator() {
   if (!error && periods.some(row => !/^\d+$/.test(row.days) || !Number.isSafeInteger(Number(row.days)))) {
     error = 'Los días de demora deben ser enteros mayores o iguales a cero.'
   }
-  const key = JSON.stringify({ principal, initial, tea, late_tea: lateTea, months: Number(months),
+  const key = JSON.stringify({ principal, tea, late_tea: lateTea, months: Number(months),
     rate_change: changeEnabled ? { period: Number(changePeriod), tea: newTea } : null,
     periods: periods.map(row => ({ grace: row.grace, days: Number(row.days) })) })
   useEffect(() => {
@@ -101,7 +103,6 @@ export function Simulator() {
   }
   function loadExample(example: Example) {
     setPrincipal(example.price)
-    setInitial(example.initial)
     setTea(example.tea)
     setLateTea(example.lateTea)
     setMonths(example.months)
@@ -114,12 +115,11 @@ export function Simulator() {
     <section className="panel stack"><h2>Datos de la venta</h2>
       <div className="actions">
         <button className="secondary" type="button" onClick={() => loadExample(examples.bodega)}>Cargar ejemplo de bodega</button>
-        <button className="secondary" type="button" onClick={() => loadExample(examples.parcial)}>Gracia parcial y atraso</button>
+        <button className="secondary" type="button" onClick={() => loadExample(examples.atraso)}>Atraso de 5 días</button>
         <button className="secondary" type="button" onClick={() => loadExample(examples.puntual)}>Pago puntual</button>
       </div>
     <div className="fields">
       <label>Precio de venta (S/)<input type="number" step="0.01" value={principal} onChange={e=>setPrincipal(e.target.value)}/></label>
-      <label>Cuota inicial (S/)<input type="number" min="0" step="0.01" value={initial} onChange={e=>setInitial(e.target.value)}/></label>
       <div className="stack sim-field"><label>TEA (%)<input type="number" step="any" value={tea} aria-describedby="sim-tea-help"
         onChange={e=>setTea(e.target.value)}/></label><small id="sim-tea-help">Interés anual del crédito. Escribe 24 para 24 %.</small></div>
       <label>TEA de mora (%)<input type="number" step="any" value={lateTea} onChange={e=>setLateTea(e.target.value)}/></label>
@@ -135,14 +135,13 @@ export function Simulator() {
     <section className="panel stack"><h2>Cronograma simulado</h2>
       {result && <ScheduleData entries={[
         ['Precio de venta', 'S/ ' + result.price],
-        ['Cuota inicial', 'S/ ' + result.initial + ' (' + result.initial_percent + ' %)'],
         ['Préstamo', 'S/ ' + result.principal],
         ['Frecuencia', 'Cada ' + result.period_days + ' días'],
         ['Plazo', result.months + (result.months === 1 ? ' mes' : ' meses')],
         ['N.º de periodos', String(result.rows.length)],
         ['TEA de mora', result.late_tea + ' %'],
       ]} />}
-      <p>La TEP es la tasa efectiva de cada quincena. Con gracia total, el interés se suma al saldo. Con gracia parcial, solo se paga el interés. Ingresa días de demora para simular el atraso de una cuota.</p>
+      <p>La TEP es la tasa efectiva de cada quincena. Con gracia total, el interés se suma al saldo y no hay cuota exigible. Los días de demora se ingresan únicamente en cuotas sin gracia.</p>
       {message && <p role="alert" className="error">{message}</p>}
       {!message && !result && <small role="status">Calculando…</small>}
       <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabla de cuotas"><table className="sim-table">
@@ -154,12 +153,14 @@ export function Simulator() {
           return <tr key={i} className={changed ? 'sim-rate-change' : period.grace !== 'normal' ? 'sim-grace' : undefined}><th scope="row">{i+1} / {(i+1)*15}</th>
             <td>{row ? row.tea + ' %' : '—'}{changed && <small>Nueva tasa</small>}</td>
             <td>{row ? row.rate_percent + ' %' : '—'}</td>
-            <td><select aria-label={'Gracia del periodo '+(i+1)} value={period.grace} onChange={e=>edit(i,{grace:e.target.value})}>
-              <option value="normal">Sin gracia</option><option value="partial">Parcial</option><option value="total">Total</option></select></td>
+            <td><select aria-label={'Gracia del periodo '+(i+1)} value={period.grace} disabled={i === count - 1}
+              onChange={e=>edit(i, e.target.value === 'total' ? {grace: 'total', days: '0'} : {grace: 'normal'})}>
+              <option value="normal">Sin gracia</option><option value="total">Total</option></select></td>
             {cashFields.map(field=><td key={field}>{row?.[field] ?? '—'}</td>)}
-            <td><input type="number" min="0" step="1" aria-label={'Días de demora del periodo '+(i+1)} value={period.days} onChange={e=>edit(i,{days:e.target.value})}/></td>
+            <td><input type="number" min="0" step="1" aria-label={'Días de demora del periodo '+(i+1)} disabled={period.grace === 'total'}
+              value={period.days} onChange={e=>edit(i,{days:e.target.value})}/></td>
             <td>{row ? row.late_percent + ' %' : '—'}</td><td>{row?.penalty ?? '—'}</td><td>{row?.total ?? '—'}</td></tr>
         })}</tbody></table></div>
-      <small>Los importes y los totales se redondean por separado a dos decimales al mostrarse.</small>
+      <small>Cálculo con siete decimales. Los importes de pago se muestran en céntimos.</small>
     </section>{result && <Summary result={result}/>}</>
 }
