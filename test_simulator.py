@@ -64,6 +64,12 @@ class SimulatorTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "7 decimales"):
                 simulate({**case, field: "25.12345678"})
 
+    def test_store_loan_limit(self):
+        case = loan("normal", "normal")
+        self.assertEqual(simulate({**case, "principal": "2000.00"})["principal"], Decimal("2000.00"))
+        with self.assertRaisesRegex(ValueError, "tope"):
+            simulate({**case, "principal": "2000.01"})
+
     def test_interleaved_grace_and_seven_decimals(self):
         result = simulate(loan("normal", "total", "normal", "normal"))
         first, total, _, last = result["rows"]

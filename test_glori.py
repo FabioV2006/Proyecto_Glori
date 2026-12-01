@@ -182,8 +182,9 @@ class PostgresAppTests(unittest.TestCase):
         self.assertFalse(shop.patch(path, json={"active": False}).json["active"])
         self.assertEqual(client.get("/api/my-profile").status_code, 401)
 
-    def sales_fixture(self, label):
-        shop = self.sign_in("gloria.admin")
+    def sales_fixture(self, label, shop=None, credit_limit="350.00"):
+        if shop is None:
+            shop = self.sign_in("gloria.admin")
         product = shop.post("/api/products", json={
             "name": label, "kind": "producto", "description": "Ejemplo", "brand": "Demo",
             "unit": "unidad", "image": "data:image/png;base64,AAAA", "cash_price": "90.00",
@@ -191,7 +192,7 @@ class PostgresAppTests(unittest.TestCase):
         }).json
         client = shop.post("/api/clients", json={
             "name": label, "username": label.lower(), "password": "cliente-2026",
-            "currency": "PEN", "credit_limit": "350.00", "max_months": 3, "cutoff_day": 20,
+            "currency": "PEN", "credit_limit": credit_limit, "max_months": 3, "cutoff_day": 20,
             "cutoff_time": "18:00", "payment_day": 26,
             "compensatory": {"kind": "effective", "value": "0.24", "period_days": 360},
             "moratory": {"kind": "effective", "value": "0.30", "period_days": 360},
@@ -281,6 +282,50 @@ class PostgresAppTests(unittest.TestCase):
         self.assertEqual(shop.get(schedule_path).json[0]["installments"][-1]["due"], "2026-12-26")
         self.assertEqual(other.get("/api/reports").json["currencies"], [])
         self.assertIn(sale["id"], [row["id"] for row in shop.get("/api/reports").json["latest"]])
+
+    def test_store_loan_limit_serializes_sales_and_recovers_paid_capital(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        credentials = {"username": "tope.admin", "password": "integracion-2026"}
+        platform = self.sign_in("demo.plataforma")
+        self.assertEqual(platform.post("/api/shops", json={
+            **credentials, "name": "Tienda con tope", "timezone": "America/Lima",
+        }).status_code, 201)
+        users = [self.app.test_client(), self.app.test_client()]
+        requests = []
+        for index, user in enumerate(users):
+            self.assertEqual(user.post("/api/login", json=credentials).status_code, 200)
+            _, product, client = self.sales_fixture(f"TopeCliente{index}", user, credit_limit="3000.00")
+            payload = dict(client_id=client, months=1, sold_at="2026-09-15T12:00:00-05:00",
+                           lines=[dict(product_id=product, quantity=11)])
+            preview = user.post("/api/sales/preview", json=payload)
+            self.assertEqual(preview.status_code, 200)
+            self.assertEqual(preview.json["loan_available"], "2000.00")
+            requests.append({**payload, "expected": preview.json["expected"]})
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda pair: pair[0].post("/api/sales", json=pair[1]), zip(users, requests)))
+        self.assertEqual(sorted(row.status_code for row in results), [201, 409])
+        rejected = next(i for i, row in enumerate(results) if row.status_code == 409)
+        self.assertIn("S/ 900.00 disponibles", results[rejected].json["error"])
+        self.assertEqual(users[0].get("/api/shop").json["loan_available"], "900.00")
+        remaining = requests[rejected]
+        self.register_sale(users[rejected], remaining["lines"][0]["product_id"], remaining["client_id"],
+                           remaining["sold_at"], "fortnightly", quantity=9, months=1)
+        self.assertEqual(users[0].get("/api/shop").json["loan_available"], "0.00")
+        self.assertEqual(self.sign_in("panaderia.admin").get("/api/shop").json["loan_available"], "2000.00")
+        self.assertEqual(users[rejected].post("/api/sales/preview", json=remaining).status_code, 409)
+
+        client = requests[1 - rejected]["client_id"]
+        path = f"/api/clients/{client}"
+        when = {"as_of": "2026-09-30T12:00:00-05:00"}
+        due = users[0].post(path + "/account", json=when).json["liquidation"]
+        payment = users[0].post(path + "/payments", json={
+            **when, "amount": due["amount"], "expected": due["expected"], "idempotency_key": "tope-pago",
+        })
+        self.assertEqual(payment.status_code, 201, payment.json)
+        self.assertLess(Decimal(due["capital"]), Decimal(due["amount"]))
+        self.assertEqual(users[1].get("/api/shop").json["loan_available"], due["capital"])
 
     def test_concurrent_sales_cannot_exceed_credit_limit(self):
         from concurrent.futures import ThreadPoolExecutor

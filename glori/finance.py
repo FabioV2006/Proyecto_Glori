@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 
 ZERO = Decimal("0.00")
 PERIOD_DAYS = 15
+STORE_LOAN_LIMIT = Decimal("2000.00")
+STORE_LOAN_CURRENCY = "PEN"
 
 
 def money(amount):

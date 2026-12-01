@@ -3,7 +3,7 @@
 import re
 from decimal import Context, Decimal, DecimalException, localcontext
 
-from .finance import (PERIOD_DAYS, ZERO, billed_amounts, french_payment, installment_amounts, money,
+from .finance import (PERIOD_DAYS, STORE_LOAN_LIMIT, ZERO, billed_amounts, french_payment, installment_amounts, money,
                       period_percent, rate_text, round7)
 
 
@@ -19,6 +19,8 @@ def simulate(payload):
     if not required <= payload.keys() or payload.keys() - required - {"rate_change"}:
         raise ValueError("Indica monto, TEA, TEA de mora, plazo y configuración por periodo.")
     principal = positive(payload["principal"], "El monto", decimals=2)
+    if principal > STORE_LOAN_LIMIT:
+        raise ValueError(f"El monto supera el tope de la tienda de S/ {STORE_LOAN_LIMIT:.2f}.")
     tea = positive(payload["tea"], "La TEA", decimals=7)
     late_tea = positive(payload["late_tea"], "La TEA de mora", decimals=7)
     months = payload["months"]

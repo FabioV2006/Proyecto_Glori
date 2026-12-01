@@ -7,7 +7,7 @@ from psycopg.types.json import Jsonb
 from . import access, data
 from .catalog import insert, integer
 from .db import connection
-from .finance import PERIOD_DAYS, period_percent, quote, rate_text
+from .finance import PERIOD_DAYS, STORE_LOAN_CURRENCY, STORE_LOAN_LIMIT, ZERO, period_percent, quote, rate_text
 
 bp = Blueprint("sales", __name__, url_prefix="/api")
 
@@ -48,6 +48,15 @@ def available(db, client):
     return client["credit_limit"] - used
 
 
+def shop_credit(db, shop_id):
+    outstanding = db.execute(
+        """SELECT COALESCE(sum(principal_pending),0) AS capital
+           FROM sales WHERE shop_id=%s AND currency=%s AND principal_pending>0""",
+        (shop_id, STORE_LOAN_CURRENCY),
+    ).fetchone()["capital"]
+    return dict(loan_limit=STORE_LOAN_LIMIT, loan_available=max(ZERO, STORE_LOAN_LIMIT - outstanding))
+
+
 def format_sale(plan):
     dates = {key: plan[key].isoformat() for key in ("sold_at", "cutoff_at", "reference_due")}
     return {**plan, **dates, "installments": [
@@ -59,6 +68,8 @@ def prepare(db, payload, *, lock):
     client = client_for_shop(db, integer(payload, "client_id", 1, 2**53-1), lock=lock)
     if not client["active"]:
         abort(409, "El cliente está inactivo.")
+    if client["currency"] != STORE_LOAN_CURRENCY:
+        abort(409, "El tope de préstamos de la tienda está en soles. Selecciona un cliente con moneda PEN.")
     mode = payload.get("mode", "fortnightly")
     if mode != "fortnightly":
         abort(400, "Las ventas nuevas se financian únicamente con cuotas cada 15 días.")
@@ -95,6 +106,15 @@ def prepare(db, payload, *, lock):
     credit = available(db, client)
     if principal > credit:
         abort(409, f"La venta de {client['currency']} {principal:.2f} supera el crédito disponible de {client['currency']} {credit:.2f}.")
+    if lock:
+        # Serializa confirmaciones de distintos clientes de una misma tienda.
+        shop = db.execute("SELECT active FROM shops WHERE id=%s FOR NO KEY UPDATE", (client["shop_id"],)).fetchone()
+        if not shop["active"]:
+            abort(409, "La tienda está inactiva.")
+    capacity = shop_credit(db, client["shop_id"])
+    if principal > capacity["loan_available"]:
+        abort(409, f"La tienda solo tiene S/ {capacity['loan_available']:.2f} disponibles para prestar "
+                   f"de su tope de S/ {capacity['loan_limit']:.2f}.")
     try:
         plan = quote(principal, sold_at, client["timezone"], client, mode, months)
     except (DecimalException, ValueError):
@@ -105,7 +125,7 @@ def prepare(db, payload, *, lock):
            AND due=%s AND currency=%s""", (*scope, plan["reference_due"], client["currency"]),
     ).fetchone():
         abort(409, "Ya se emitió el estado de cuenta de ese ciclo.")
-    return client, mode, months, lines, plan, credit
+    return client, mode, months, lines, plan, credit, capacity
 
 
 def quote_key(plan, client, mode, lines):
@@ -124,10 +144,10 @@ def quote_key(plan, client, mode, lines):
 @bp.post("/sales/preview")
 @access("shop")
 def preview():
-    client, mode, _, lines, plan, credit = prepare(connection(), data(), lock=False)
+    client, mode, _, lines, plan, credit, capacity = prepare(connection(), data(), lock=False)
     return jsonify({
         **format_sale(plan), "lines": lines, "credit_available": credit, "currency": client["currency"],
-        "mode": mode, **rate_details(client["compensatory"], PERIOD_DAYS),
+        "mode": mode, **capacity, **rate_details(client["compensatory"], PERIOD_DAYS),
         "expected": quote_key(plan, client, mode, lines),
     })
 
@@ -137,15 +157,16 @@ def preview():
 def confirm():
     db = connection()
     payload = data()
-    client, mode, months, lines, plan, credit = prepare(db, payload, lock=True)
+    client, mode, months, lines, plan, credit, capacity = prepare(db, payload, lock=True)
     if payload.get("expected") != quote_key(plan, client, mode, lines):
         abort(409, "La cotización cambió. Revisa la nueva vista previa antes de confirmar.")
     sale = store_sale(db, client, mode, months, lines, plan)
+    capacity["loan_available"] -= plan["financed_principal"]
     db.commit()
     return jsonify({
         **format_sale(plan), "id": sale["id"], "mode": mode, "lines": lines,
         "currency": client["currency"], "credit_available": credit - plan["financed_principal"],
-        **rate_details(client["compensatory"], PERIOD_DAYS),
+        **capacity, **rate_details(client["compensatory"], PERIOD_DAYS),
     }), 201
 
 

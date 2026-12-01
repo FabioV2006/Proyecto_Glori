@@ -3,6 +3,7 @@ from flask import Blueprint, g, jsonify
 from . import access
 from .collections import document
 from .db import connection
+from .sales import shop_credit
 
 
 bp = Blueprint("reporting", __name__, url_prefix="/api")
@@ -11,9 +12,10 @@ bp = Blueprint("reporting", __name__, url_prefix="/api")
 @bp.get("/shop")
 @access("shop")
 def shop():
-    return jsonify(connection().execute(
-        "SELECT id,name,timezone,active FROM shops WHERE id=%s", (g.user["shop_id"],)
-    ).fetchone())
+    db = connection()
+    shop_id = g.user["shop_id"]
+    row = db.execute("SELECT id,name,timezone,active FROM shops WHERE id=%s", (shop_id,)).fetchone()
+    return jsonify({**row, **shop_credit(db, shop_id)})
 
 
 @bp.get("/reports")

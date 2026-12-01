@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, formValues } from './api'
+import type { ShopCredit } from './api'
 import type { Client, Product } from './catalog'
 import { ScheduleData } from './schedule-data'
 
 type Line = { product_id: number; quantity: number }
 type SaleInput = { client_id: number; months: number; lines: Line[]; sold_at?: string }
 type Installment = { sequence: number; due: string; opening: string; interest: string; capital: string; amount: string; closing: string; paid?: boolean }
-type Quote = {
+type Quote = ShopCredit & {
   id?: number; capital: string; reference_due: string; currency: string
   tea: string; period_rate: string; period_days: number; credit_available: string; expected?: unknown; installments: Installment[]
 }
@@ -31,10 +32,12 @@ export function NewSale({ demo }: { demo: boolean }) {
   const [busy, setBusy] = useState(false)
   const [preview, setPreview] = useState<Quote>()
   const [input, setInput] = useState<SaleInput>()
+  const [capacity, setCapacity] = useState<ShopCredit>()
   useEffect(() => {
-    void Promise.all([api<Client[]>('/clients'), api<Product[]>('/products')]).then(([c, p]) => {
-      setClients(c.filter(row => row.active))
-      setProducts(p.filter(row => row.active))
+    void Promise.all([api<Client[]>('/clients'), api<Product[]>('/products'), api<ShopCredit>('/shop')]).then(([c, p, shop]) => {
+      setClients(c.filter(row => row.active && row.currency === 'PEN'))
+      setProducts(p.filter(row => row.active && row.currency === 'PEN'))
+      setCapacity(shop)
     }).catch(failure => setError(failure.message))
   }, [])
   const allowed = products.filter(product => product.monthly_allowed)
@@ -50,7 +53,9 @@ export function NewSale({ demo }: { demo: boolean }) {
     setError('')
     setPreview(undefined)
     try {
-      setPreview(await api<Quote>('/sales/preview', 'POST', payload))
+      const quote = await api<Quote>('/sales/preview', 'POST', payload)
+      setPreview(quote)
+      setCapacity(quote)
       setInput(payload)
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
@@ -60,12 +65,16 @@ export function NewSale({ demo }: { demo: boolean }) {
     setBusy(true)
     setError('')
     try {
-      setPreview(await api<Quote>('/sales', 'POST', { ...input, expected: preview.expected }))
+      const sale = await api<Quote>('/sales', 'POST', { ...input, expected: preview.expected })
+      setPreview(sale)
+      setCapacity(sale)
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy(false) }
   }
   return <>
     <h1>Nueva venta</h1>
+    {capacity && <p>La tienda dispone de <strong>S/ {capacity.loan_available}</strong> para prestar.
+      Tope total de capital pendiente: <strong>S/ {capacity.loan_limit}</strong>.</p>}
     {error && <p className="error" role="alert">{error}</p>}
     <form className="stack panel" onChange={() => setPreview(undefined)} onSubmit={requestPreview}>
       <div className="fields">

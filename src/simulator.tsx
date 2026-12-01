@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api } from './api'
+import type { ShopCredit } from './api'
 import { ScheduleData } from './schedule-data'
 
 type Period = { grace: string; days: string }
@@ -59,6 +60,12 @@ export function Simulator() {
   const [months, setMonths] = useState('3')
   const [edits, setEdits] = useState<Record<number, Period>>({})
   const [answer, setAnswer] = useState<{ key: string; result?: Result; error?: string }>()
+  const [loanLimit, setLoanLimit] = useState<string>()
+  useEffect(() => {
+    void api<ShopCredit>('/shop').then(shop => setLoanLimit(shop.loan_limit)).catch(() => {
+      // El servidor valida el monto aunque no se pueda cargar la ficha de la tienda.
+    })
+  }, [])
   const validMonths = /^\d+$/.test(months) && Number(months) >= 1 && Number(months) <= 120
   const count = validMonths ? Number(months) * 2 : 0
   const periods = Array.from({ length: count }, (_, i) => {
@@ -73,6 +80,9 @@ export function Simulator() {
       error = label + ' debe ser mayor que cero (hasta 16 dígitos enteros y ' + decimals + ' decimales).'
       break
     }
+  }
+  if (!error && loanLimit && Number(principal) > Number(loanLimit)) {
+    error = 'El monto supera el tope de la tienda de S/ ' + loanLimit + '.'
   }
   if (!error && !validMonths) error = 'El plazo debe ser un entero de 1 a 120 meses.'
   if (!error && changeEnabled && (!/^\d+$/.test(changePeriod) || Number(changePeriod) < 2 || Number(changePeriod) > periods.length)) {
@@ -119,7 +129,9 @@ export function Simulator() {
         <button className="secondary" type="button" onClick={() => loadExample(examples.puntual)}>Pago puntual</button>
       </div>
     <div className="fields">
-      <label>Precio de venta (S/)<input type="number" step="0.01" value={principal} onChange={e=>setPrincipal(e.target.value)}/></label>
+      <div className="stack sim-field"><label>Precio de venta (S/)<input type="number" step="0.01" max={loanLimit} value={principal}
+        aria-describedby={loanLimit ? 'sim-limit' : undefined} onChange={e=>setPrincipal(e.target.value)}/></label>
+        {loanLimit && <small id="sim-limit">Tope por simulación S/ {loanLimit}</small>}</div>
       <div className="stack sim-field"><label>TEA (%)<input type="number" step="any" value={tea} aria-describedby="sim-tea-help"
         onChange={e=>setTea(e.target.value)}/></label><small id="sim-tea-help">Interés anual del crédito. Escribe 24 para 24 %.</small></div>
       <label>TEA de mora (%)<input type="number" step="any" value={lateTea} onChange={e=>setLateTea(e.target.value)}/></label>

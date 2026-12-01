@@ -38,6 +38,12 @@ test('el simulador recalcula plazo, gracia y mora y bloquea entradas inválidas'
   await page.getByRole('button', { name: 'Pago puntual' }).click()
   await expect(details).toContainText('1 mes')
   await expect(rows).toHaveCount(2)
+  const price = page.getByLabel('Precio de venta (S/)', {exact: true})
+  await expect(price).toHaveAttribute('max', '2000.00')
+  await price.fill('2000.01')
+  await expect(page.getByRole('alert')).toContainText('tope de la tienda de S/ 2000.00')
+  await price.fill('2000.00')
+  await expect(details).toContainText('S/ 2000.00')
 })
 
 test('el acceso y el menú del comercio funcionan a 360 px con movimiento reducido', async ({ page }) => {
